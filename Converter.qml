@@ -373,6 +373,15 @@ Item {
     root.files = root.files.filter(function(f) { return summary.failedSources.indexOf(f.path) >= 0 })
   }
 
+  // A finished conversion shows "Done" (click to open the folder) for a few
+  // seconds, then the dial is ready for the next files. A failure stays, with
+  // its files still loaded, until the user does something.
+  Timer {
+    interval: 4000
+    running: root.result !== null && root.result.ok && !root.busy && !root.dragActive && root.files.length === 0
+    onTriggered: root.result = null
+  }
+
   function openPath(path) {
     if (path) Quickshell.execDetached(["xdg-open", path])
   }

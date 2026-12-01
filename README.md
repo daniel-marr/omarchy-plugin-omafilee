@@ -45,7 +45,7 @@ Move the button with
 | Click the empty middle | Opens a file picker instead of dragging. |
 | Click the middle while files are loaded | Clears them. Right-click always clears. |
 | Click the middle while converting | Cancels. |
-| Click the middle when done | Opens the folder with the converted files. |
+| Click the middle when done | Opens the folder with the converted files. "Done" shows for a few seconds; then the dial is ready for the next files. |
 | Right-click the bar button | Opens or closes **Formats**: the switches for what the ring shows. |
 | **Super + drag** | Moves the dial, like any window. It opens there next time, always fully on screen; **Reset dial position** at the bottom of Formats puts it back top-right. |
 
