@@ -14,7 +14,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    # rhwp, which Filee bundles, needs glibc 2.39; Omarchy (Arch) has newer.
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
