@@ -295,13 +295,25 @@ Item {
 
   // Stopped early: leave nothing half-made behind, and keep any engine that
   // was already in place.
+  // "Set up" is offered again only once the partial files are gone, so a
+  // quick retry can't have its own download deleted under it.
   function endSetup(errorKey) {
-    Quickshell.execDetached(["rm", "-rf", "--", root.enginePaths.staging, root.enginePaths.archive])
     root.setupIndex = -1
     root.setupSteps = []
-    root.setupError = errorKey
-    root.engineState = "missing"
-    catalogFile.reload()
+    root.cleanupError = errorKey
+    cleanupProc.command = ["rm", "-rf", "--", root.enginePaths.staging, root.enginePaths.archive]
+    cleanupProc.running = true
+  }
+
+  property string cleanupError: ""
+
+  Process {
+    id: cleanupProc
+    onExited: {
+      root.setupError = root.cleanupError
+      root.engineState = "missing"
+      catalogFile.reload()
+    }
   }
 
   function cancelSetup() {

@@ -89,8 +89,12 @@ FloatingWindow {
       else list.contentY = Math.min(keep, Math.max(list.originY, list.originY + list.contentHeight - list.height))
       return
     }
+    // Same rows: update what can change in place (a switch, or what an
+    // inactive conversion still needs after one of its tools is installed).
     rows.forEach(function(row, index) {
-      if (rowModel.get(index).enabled !== row.enabled) rowModel.setProperty(index, "enabled", row.enabled)
+      var shown = rowModel.get(index)
+      if (shown.enabled !== row.enabled) rowModel.setProperty(index, "enabled", row.enabled)
+      if (shown.detail !== row.detail) rowModel.setProperty(index, "detail", row.detail)
     })
   }
 
