@@ -3,8 +3,8 @@
   "archives": {
     "x64": {
       "url": "https://github.com/daniel-marr/omarchy-plugin-omafilee/releases/download/engine-2.5.0-1/omafilee-engine-2.5.0-1-linux-x64.tar.zst",
-      "size": 70151694,
-      "sha256": "40d6beab2cf14928c5fc95739b9f8efb4dc486a1c70813ef38dd177ca5f2bb5d"
+      "size": 70158623,
+      "sha256": "4e6355f46a4020af15c7c9b09bdcfc30bbd8c5658a43b7033071a391eaf9e710"
     }
   }
 }
