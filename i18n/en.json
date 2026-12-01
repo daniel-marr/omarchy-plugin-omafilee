@@ -25,8 +25,8 @@
     "other": "%1 failed"
   },
   "center.saved": {
-    "one": "%1 file saved · open folder",
-    "other": "%1 files saved · open folder"
+    "one": "%1 file saved · click for more",
+    "other": "%1 files saved · click for more"
   },
   "slice.more": "More",
   "setup.title": "Set up",

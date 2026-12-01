@@ -25,7 +25,11 @@ OmaFilee now brings its own converter and is set up with one click.
   back top-right.
 - **Its own animation:** it grows in where it opens and shrinks away where it
   closes.
-- **Removed:** reading the Filee app's arranged donuts
+- **The middle always picks.** With no files loaded, a click on the middle
+  opens the file picker, also right after a conversion; the type of the files
+  loaded ("PDF", "PNG × 3") shows there instead of their names.
+- **Removed:** opening the output folder from the middle (converted files are
+  saved next to the originals); reading the Filee app's arranged donuts
   (`~/.config/Filee/profiles.json`); the "Caption" slice, which Filee supports
   on Windows only.
 - The dial window is now titled `OmaFilee Dial`, so rules left by 0.1.0 no

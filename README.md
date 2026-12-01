@@ -45,7 +45,7 @@ Move the button with
 | Click the empty middle | Opens a file picker instead of dragging. |
 | Click the middle while files are loaded | Clears them. Right-click always clears. |
 | Click the middle while converting | Cancels. |
-| Click the middle when done | Opens the folder with the converted files. "Done" shows for a few seconds; after that, or after one click, the dial is ready for the next files. |
+| Click the middle when done | Opens the file picker for the next files. Converted files are saved next to the originals. |
 | Right-click the bar button | Opens or closes **Formats**: the switches for what the ring shows. |
 | **Super + drag** | Moves the dial, like any window. It opens there next time, always fully on screen; **Reset dial position** at the bottom of Formats puts it back top-right. |
 
@@ -137,12 +137,12 @@ choosing files.
   above other windows when focus changes. They're registered again after
   a Hyprland config reload. Your Hyprland config files are not edited.
 - **Commands it runs:** the converter (`filee-cli`), `omarchy-file-select`
-  (the file picker), `xdg-open` (open the output folder and the optional
-  tools' websites), `hyprctl eval` (the rules above), `hyprctl -j clients`
+  (the file picker), `hyprctl eval` (the rules above), `hyprctl -j clients`
   and `hyprctl -j monitors` (to note where the dial was when it closes), and
-  for set-up `curl`, `sha256sum`, `tar`, `stat`, `mkdir`,
-  `mv`, `rm` and `find`, all confined to `~/.local/share/omafilee/`. File names
-  are passed as arguments, never through a shell.
+  for set-up `curl`, `sha256sum`, `tar`, `stat`, `mkdir`, `mv`, `rm` and
+  `find`, all confined to `~/.local/share/omafilee/`. The optional tools'
+  links open in your browser. File names are passed as arguments, never
+  through a shell.
 
 ## Update
 
