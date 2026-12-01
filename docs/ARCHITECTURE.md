@@ -25,13 +25,17 @@ System tools when present: FFmpeg, LibreOffice, Ghostscript, Pandoc, calibre, Te
 
 ## The converter
 
-`engine/build.sh` checks out Filee at the commit in `engine/filee.lock.json`,
-publishes its command-line project self-contained for linux-x64 (no desktop
-app, no debug symbols), adds the two helpers Filee bundles (7-Zip and rhwp,
-pinned by SHA-256 in Filee's own `engines.json`), writes `catalog.json`, and
-packs a reproducible `tar.zst`. `engine/smoke.sh` converts one small file of
-each kind with the result. The Engine workflow runs both on GitHub for a tag
-`engine-<id>`, attaches build provenance and publishes the archive.
+`engine/build.sh` checks out Filee at the full commit hash written in the
+script itself and in `engine/filee.lock.json` (it refuses to build if the two
+differ), publishes its command-line project self-contained for linux-x64 (no
+desktop app, no debug symbols), adds the two helpers Filee bundles (7-Zip and
+rhwp, pinned by SHA-256 in Filee's own `engines.json`), writes `catalog.json`,
+and packs it as a `tar.zst` with fixed file order, owners and times. The bytes
+still vary slightly between build machines and folders, so `engine.lock.json`
+always names the exact archive the workflow published, and its build provenance
+is attested. `engine/smoke.sh` converts one small file of each kind with the
+result. The Engine workflow runs both on GitHub for a tag `engine-<id>`,
+attaches build provenance and publishes the archive.
 
 | | Filee's own Linux package | OmaFilee's converter |
 | --- | --- | --- |

@@ -18,6 +18,12 @@ commit="$(field commit)"
 engine_id="$(field engineId)"
 sdk="$(field sdk)"
 
+# Filee's source is built only at a full commit SHA, never a branch or tag that could move after review.
+if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "engine/build.sh: commit in filee.lock.json must be a full 40-character SHA, not '$commit'" >&2
+  exit 1
+fi
+
 case "$(uname -m)" in
   x86_64) rid=linux-x64 ;;
   aarch64) rid=linux-arm64 ;;
@@ -42,36 +48,48 @@ source="$work/filee"
 stage="$work/omafilee-engine-$engine_id"
 rm -rf -- "$stage" "$work/catalog"
 
-# Filee's source, at exactly the pinned commit.
+# Everything built from Filee's source. Run only from the pinned checkout below.
+build_from_source() {
+  # The command line only: no desktop app, no debug symbols, no API documentation, English resources.
+  dotnet publish "$source/src/Filee.Cli/Filee.Cli.csproj" -c Release -r "$rid" --self-contained true \
+    -p:FileeRelease=true -p:PublishReadyToRun=false -p:DebugType=none -p:GenerateDocumentationFile=false \
+    -p:SatelliteResourceLanguages=en -o "$stage"
+  # Debugger support and the crash dumper: never used by a converter the plugin starts and stops.
+  rm -f -- "$stage"/libmscordaccore.so "$stage"/libmscordbi.so "$stage"/createdump "$stage"/*.pdb "$stage"/*.xml
+
+  # 7-Zip and rhwp, as Filee's own packages carry them: pinned by SHA-256 in Filee's engines.json.
+  python3 -I "$here/fetch-bundled.py" "$source/src/Filee.Engines/Infrastructure/engines.json" "$rid" "$work/downloads" "$stage/engines"
+
+  dotnet build "$here/catalog/Catalog.csproj" -c Release -p:FileeSource="$source" -o "$work/catalog"
+  "$work/catalog/omafilee-catalog" "$engine_id" "$stage/catalog.json"
+
+  cp -- "$source/LICENSE" "$stage/FILEE-LICENSE.txt"
+  cp -- "$source/THIRD-PARTY-NOTICES.md" "$stage/THIRD-PARTY-NOTICES.md"
+  printf '%s\n' "$engine_id" > "$stage/ENGINE-ID"
+}
+
+# Filee's source, at exactly the commit pinned here and in filee.lock.json. The hash is written out in full in
+# the checkout itself, so this script can't build a branch or tag that moved after review; keep the two equal.
+if [[ "$commit" != aee96c3d04f452ccbd5ba4192f579b08c34d9e20 ]]; then
+  echo "engine/build.sh: filee.lock.json names $commit; update the commit pinned in this script to match" >&2
+  exit 1
+fi
 if [[ ! -d "$source/.git" ]]; then
   git init --quiet "$source"
   git -C "$source" remote add origin "$repository"
 fi
-git -C "$source" fetch --quiet --depth 1 origin "$commit"
-git -C "$source" -c advice.detachedHead=false checkout --quiet --force FETCH_HEAD
-if [[ "$(git -C "$source" rev-parse HEAD)" != "$commit" ]]; then
-  echo "engine/build.sh: Filee checkout is not at $commit" >&2
+git -C "$source" fetch --quiet --depth 1 origin aee96c3d04f452ccbd5ba4192f579b08c34d9e20
+git -C "$source" -c advice.detachedHead=false checkout --quiet --force --detach aee96c3d04f452ccbd5ba4192f579b08c34d9e20 \
+  && [[ "$(git -C "$source" rev-parse HEAD)" == "$commit" ]] \
+  && build_from_source
+# A failure inside an && chain doesn't stop the script under set -e: check the build happened.
+if [[ ! -s "$stage/catalog.json" ]]; then
+  echo "engine/build.sh: the build from Filee's pinned source did not complete" >&2
   exit 1
 fi
 
-# The command line only: no desktop app, no debug symbols, no API documentation, English resources.
-dotnet publish "$source/src/Filee.Cli/Filee.Cli.csproj" -c Release -r "$rid" --self-contained true \
-  -p:FileeRelease=true -p:PublishReadyToRun=false -p:DebugType=none -p:GenerateDocumentationFile=false \
-  -p:SatelliteResourceLanguages=en -o "$stage"
-# Debugger support and the crash dumper: never used by a converter the plugin starts and stops.
-rm -f -- "$stage"/libmscordaccore.so "$stage"/libmscordbi.so "$stage"/createdump "$stage"/*.pdb "$stage"/*.xml
-
-# 7-Zip and rhwp, as Filee's own packages carry them: pinned by SHA-256 in Filee's engines.json.
-python3 -I "$here/fetch-bundled.py" "$source/src/Filee.Engines/Infrastructure/engines.json" "$rid" "$work/downloads" "$stage/engines"
-
-dotnet build "$here/catalog/Catalog.csproj" -c Release -p:FileeSource="$source" -o "$work/catalog"
-"$work/catalog/omafilee-catalog" "$engine_id" "$stage/catalog.json"
-
-cp -- "$source/LICENSE" "$stage/FILEE-LICENSE.txt"
-cp -- "$source/THIRD-PARTY-NOTICES.md" "$stage/THIRD-PARTY-NOTICES.md"
-printf '%s\n' "$engine_id" > "$stage/ENGINE-ID"
-
-# Same bytes for the same inputs: fixed order, owner and times.
+# Fixed order, owners and times. (The bytes still vary with the build machine and folder, so engine.lock.json
+# always names the exact archive the Engine workflow published.)
 archive="$out/omafilee-engine-$engine_id-$rid.tar.zst"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00:00Z' \
   -C "$work" -cf - "omafilee-engine-$engine_id" | zstd -19 -T0 --quiet --force -o "$archive"
