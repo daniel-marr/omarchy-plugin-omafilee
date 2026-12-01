@@ -24,17 +24,23 @@ case "$(uname -m)" in
   *) echo "engine/build.sh: unsupported machine $(uname -m)" >&2; exit 1 ;;
 esac
 
-if [[ "$(dotnet --version)" != "$sdk" ]]; then
-  echo "engine/build.sh: needs .NET SDK $sdk, found $(dotnet --version)" >&2
-  exit 1
-fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 work="$out/work"
+mkdir -p -- "$work"
+# Every dotnet command runs in $work, whose global.json pins the exact SDK:
+# a machine may have newer ones installed beside it, and dotnet picks the
+# newest unless told otherwise.
+printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$sdk" > "$work/global.json"
+cd -- "$work"
+if [[ "$(dotnet --version)" != "$sdk" ]]; then
+  echo "engine/build.sh: needs .NET SDK $sdk installed (found: $(dotnet --list-sdks | tr '\n' ' '))" >&2
+  exit 1
+fi
+
 source="$work/filee"
 stage="$work/omafilee-engine-$engine_id"
 rm -rf -- "$stage" "$work/catalog"
-mkdir -p -- "$work"
 
 # Filee's source, at exactly the pinned commit.
 if [[ ! -d "$source/.git" ]]; then

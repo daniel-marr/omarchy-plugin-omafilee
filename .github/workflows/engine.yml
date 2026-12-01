@@ -25,7 +25,9 @@ jobs:
         with:
           dotnet-version: 10.0.115
       - name: Build
-        run: ./engine/build.sh "$RUNNER_TEMP/engine" | tee "$RUNNER_TEMP/build.log"
+        run: |
+          set -o pipefail
+          ./engine/build.sh "$RUNNER_TEMP/engine" | tee "$RUNNER_TEMP/build.log"
       - name: Check the engine converts
         run: |
           set -euo pipefail
