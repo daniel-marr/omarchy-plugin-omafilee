@@ -1,0 +1,31 @@
+# Security
+
+Please report security problems privately: on this repository's **Security**
+tab, choose **Report a vulnerability**. Don't open a public issue for them.
+
+Useful things to include: the OmaFilee version (`manifest.json`), the
+converter in use (the folder name under `~/.local/share/omafilee/`), and the
+steps that show the problem.
+
+## What OmaFilee trusts
+
+- **The converter download.** Set-up accepts exactly one archive per plugin
+  version: the one whose URL (this repository's releases only), byte size and
+  SHA-256 are written in `engine.lock.json`. The download is capped at that
+  size, checked, and its listing inspected before anything is unpacked: only
+  plain files and folders inside the one expected folder are accepted.
+- **The converter build.** It is Filee's unmodified source at the commit pinned
+  in `engine/filee.lock.json`, built by `.github/workflows/engine.yml` with
+  pinned actions and SDK, and published with build provenance. Verify an
+  archive with
+  `gh attestation verify <archive> --repo daniel-marr/omarchy-plugin-omafilee`.
+- **Files you drop.** Their paths are passed to the converter as arguments,
+  never through a shell. Names containing `*` or `?` are refused, because
+  Filee's command line would treat them as wildcards.
+- **Text shown in the plugin.** Everything from files, the converter and its
+  catalogue is shown as plain text. The only links are the fixed websites of
+  the optional tools.
+
+OmaFilee runs inside the Omarchy shell with your user's permissions. It never
+asks for administrator rights, installs packages or edits your configuration
+files.

@@ -7,15 +7,30 @@ OmaFilee is an unofficial Omarchy front end for
 the Filee contributors. It is not made, endorsed or supported by the Filee
 project. Please report OmaFilee problems here, not to Filee.
 
-All conversion is done by the `filee` command-line tool, which you install
-separately from Filee's own releases. OmaFilee does not include or
-redistribute any Filee code or binaries.
+All conversion is done by Filee's command line. OmaFilee downloads a build of
+it, the converter, when you click **Set up**. That build is made by this
+repository ([`engine/build.sh`](engine/build.sh)) from Filee's unmodified source
+at the commit pinned in [`engine/filee.lock.json`](engine/filee.lock.json),
+without Filee's desktop app. It is distributed under Filee's MIT licence, which
+is included in the archive as `FILEE-LICENSE.txt`.
 
-The donut itself (dropping files on the middle, presets fanned out around it)
-is Filee's design, re-implemented here in QML. The default donut layouts in
-`FileeModel.js` (`DEFAULT_PROFILES`) are taken from Filee's
-`src/Filee.Core/Presets/BuiltInData.cs` at commit
-`d7c46e99ad8d0f7dfee4a67e6023c7bbe0a3b73b`, used under Filee's MIT licence:
+The converter archive also contains, unmodified:
+
+- the .NET runtime and the libraries Filee's command line depends on, each
+  under its own licence, listed in Filee's `THIRD-PARTY-NOTICES.md`, which is
+  included in the archive;
+- [7-Zip](https://github.com/ip7z/7zip) and
+  [rhwp](https://github.com/edwardkim/rhwp), the two helper programs Filee
+  bundles, with their licence files, in `engines/`.
+
+`catalog.json` in the archive is written at build time by
+[`engine/catalog`](engine/catalog) from Filee's own classes and English
+translation file: format and preset names, Filee's default donuts and its
+conversion routes are Filee's.
+
+The donut itself (dropping files on the middle, presets fanned out around it,
+a second face for less common conversions) is Filee's design, re-implemented
+here in QML. Filee's licence:
 
 ```
 MIT License

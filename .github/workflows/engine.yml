@@ -1,0 +1,59 @@
+name: Engine
+
+# Builds the conversion engine (engine/build.sh) and publishes it as the release engine-<id>, where <id> is engineId in
+# engine/filee.lock.json. Runs when the tag engine-<id> is pushed (or by hand from the default branch); a tag that
+# doesn't match engineId fails. The job summary prints the size and SHA-256 to copy into engine.lock.json; a release
+# that already has the archive is never overwritten.
+on:
+  push:
+    tags: ['engine-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.115
+      - name: Build
+        run: ./engine/build.sh "$RUNNER_TEMP/engine" | tee "$RUNNER_TEMP/build.log"
+      - name: Check the engine converts
+        run: |
+          set -euo pipefail
+          id="$(python3 -I -c 'import json; print(json.load(open("engine/filee.lock.json"))["engineId"])')"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "engine-$id" ]]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match engineId $id in engine/filee.lock.json" >&2
+            exit 1
+          fi
+          ./engine/smoke.sh "$RUNNER_TEMP/engine/work/omafilee-engine-$id"
+          echo "id=$id" >> "$GITHUB_ENV"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/engine/*.tar.zst
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="engine-$id"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Engine $id" --latest=false \
+              --notes "Conversion engine for OmaFilee: Filee's command line at the commit in engine/filee.lock.json. Downloaded by the plugin's Set up button, which accepts only the archive named in engine.lock.json."
+          fi
+          # Never replace an archive a released plugin may already name.
+          gh release upload "$tag" "$RUNNER_TEMP"/engine/*.tar.zst
+          {
+            echo '### Engine archive'
+            echo '```'
+            tail -n 3 "$RUNNER_TEMP/build.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

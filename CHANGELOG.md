@@ -1,0 +1,40 @@
+# Changelog
+
+## 1.0.0
+
+OmaFilee now brings its own converter and is set up with one click.
+
+- **One-click set-up.** Click **Set up** in the dial once: it downloads a build
+  of Filee's converter (about 67 MB) from this repository's releases and
+  checks it against the size and SHA-256 written in `engine.lock.json`. A
+  separate Filee install, Python and the terminal are no longer needed.
+- **Every Filee conversion.** All of Filee's conversions can be put on the ring,
+  each offered only for the file types it applies to, following Filee's own
+  rules. Conversions that need software that isn't installed (Pandoc, calibre
+  and so on) are marked inactive and link to it; OmaFilee never installs
+  anything.
+- **Formats.** Right-click the bar button: one list per file type, a switch for
+  every conversion and a handle to put them in order. The list order is the
+  ring order, starting at 12 o'clock. Each type starts with its ten most common
+  conversions. The dial previews the selected type while Formats is open.
+- **More than ten.** Past ten, the ring shows nine and **More**, which turns to
+  the next face (as does the mouse wheel).
+- **Progress.** The arc round the ring fills as the conversion runs.
+- **The dial remembers where you put it**, measured from the nearest corner,
+  and always opens fully on screen. **Reset dial position** in Formats puts it
+  back top-right.
+- **Its own animation:** it grows in where it opens and shrinks away where it
+  closes.
+- **Removed:** reading the Filee app's arranged donuts
+  (`~/.config/Filee/profiles.json`); the "Caption" slice, which Filee supports
+  on Windows only.
+- The dial window is now titled `OmaFilee Dial`, so rules left by 0.1.0 no
+  longer apply to it.
+
+Converter: Filee 2.5.0 (commit `aee96c3d04f452ccbd5ba4192f579b08c34d9e20`),
+linux-x64.
+
+## 0.1.0
+
+First release: Filee's donut in the Omarchy theme, using a separately
+installed Filee command line.
