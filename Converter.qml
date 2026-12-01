@@ -115,7 +115,17 @@ Item {
   readonly property var slices: Model.faceSlices(allSlices, face)
   readonly property int hoverIndex: hover.kind === "slice" && !busy ? hover.index : -1
   readonly property var hoverSlice: hoverIndex >= 0 && hoverIndex < slices.length ? slices[hoverIndex] : null
-  onWheelIdChanged: face = 0
+  // The dial always starts on its first, full page: for another file type,
+  // new files, the preview starting or ending, and each opening. Only More
+  // and the mouse wheel turn it.
+  // (FileeModel.faceAfter holds the rules, with tests.)
+  onWheelIdChanged: face = Model.faceAfter("wheel", face, faces)
+  onPreviewingChanged: face = Model.faceAfter("preview", face, faces)
+  onFilesChanged: if (!holdFace) face = Model.faceAfter("files", face, faces)
+  onFacesChanged: face = Model.faceAfter("fewer", face, faces)
+  // Set while files dropped on More are loaded, so More turns from the page
+  // they were dropped on rather than from the first.
+  property bool holdFace: false
 
   readonly property var icons: ({
     drop: String.fromCodePoint(0xF0552),
@@ -185,7 +195,10 @@ Item {
   readonly property real shrunk: 0.6
   property bool positionPending: false
 
+  // Every appearance starts on the first page, also one that interrupts a
+  // closing (which never set `opened` false).
   function appear() {
+    root.face = Model.faceAfter("open", root.face, root.faces)
     vanishAnim.stop()
     donut.scale = root.shrunk
     donut.opacity = 0
@@ -404,9 +417,6 @@ Item {
     if (!root.toolsKnown) return
     root.choices = Model.withChoice(wheel, root.choices, presetId, enabled, Model.defaultIds(root.catalog, wheel, root.installedTools))
     root.saveChoices()
-    // Turn the preview to the face where the slice just appeared.
-    if (enabled && root.previewing && wheel.id === root.wheelId)
-      root.face = Model.faceOf(root.allSlices.findIndex(function(s) { return s.id === presetId }), root.allSlices.length)
   }
 
   // While Formats is open, look for newly installed tools now and then, so
@@ -441,7 +451,7 @@ Item {
   }
 
   function turnFace() {
-    if (root.faces > 1) root.face = (root.face + 1) % root.faces
+    root.face = Model.faceAfter("turn", root.face, root.faces)
   }
 
   function pick() {
@@ -1215,7 +1225,9 @@ Item {
           if (!root.ready) return
           var hit = root.hitAt(drop.x, drop.y)
           var slice = hit.kind === "slice" ? root.slices[hit.index] : null
+          root.holdFace = slice !== null && slice.state === Model.MORE
           root.loadFiles(pathsOf(drop))
+          root.holdFace = false
           root.dragActive = false
           root.dragFiles = []
           root.hover = hit

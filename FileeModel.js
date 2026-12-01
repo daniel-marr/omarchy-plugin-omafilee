@@ -420,17 +420,28 @@ function previewSlices(catalog, wheel, choices, installed) {
   return slices
 }
 
-// The face of a multi-face ring that shows the slice at `index`.
-function faceOf(index, total) {
-  return faceCount(total) === 1 || index < 0 ? 0 : Math.floor(index / (RING_SLICES - 1))
-}
-
 // One face holds RING_SLICES. More than that is dealt over several faces,
 // each ending in a "More" slice that turns to the next.
 var MORE = "more"
 
 function faceCount(total) {
   return total <= RING_SLICES ? 1 : Math.ceil(total / (RING_SLICES - 1))
+}
+
+// The page after `face`, wrapping round to the first.
+function nextFace(face, faces) {
+  return faces > 1 ? (face + 1) % faces : 0
+}
+
+// The page to show after something happens to the dial:
+//   "turn"    More or the mouse wheel: the next page
+//   "fewer"   conversions switched off: the same page if it still exists
+//   anything else (opening, new files, another file type, the Formats
+//   preview starting or ending): the first, full page
+function faceAfter(event, face, faces) {
+  if (event === "turn") return nextFace(face, faces)
+  if (event === "fewer") return face < faces ? face : 0
+  return 0
 }
 
 function faceSlices(slices, face) {

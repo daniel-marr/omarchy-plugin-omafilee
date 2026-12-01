@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
-  'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'faceOf', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'commonFormat', 'isLiteralPath',
+  'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -165,7 +165,6 @@ test('previewSlices show every switched-on conversion of a wheel', () => {
   const choices = Model.withChoice(wheel('images'), {}, 'to-eps', true, Model.defaultIds(catalog, wheel('images'), []))
   assert.deepEqual(plain(Model.previewSlices(catalog, wheel('images'), choices, [])).map(s => s.id + ':' + s.state),
     ['to-jpg:ready', 'to-png:ready', 'to-pdf:ready', 'half-size:ready', 'rotate-left:ready', 'rotate-right:ready', 'zip-all:ready', 'to-eps:needs'])
-  assert.equal(Model.faceOf(-1, 20), 0)
 })
 
 test('inactive conversions are off by default, and on once their tool is there', () => {
@@ -247,7 +246,11 @@ test('a dragged order is the ring order', () => {
   assert.equal(Model.listOrder(catalog, images, stale, [])[0], 'to-png')
 })
 
-test('a face shows ten; more than ten is nine and More', () => {
+test('a face shows ten; more than ten is nine and More, first page full', () => {
+  // Thirteen: nine and More on the first page, the other four and More on the second.
+  const thirteen = Array.from({ length: 13 }, (_, i) => ({ id: 'p' + i }))
+  assert.deepEqual(ids(Model.faceSlices(thirteen, 0)), ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'more'])
+  assert.deepEqual(ids(Model.faceSlices(thirteen, 1)), ['p9', 'p10', 'p11', 'p12', 'more'])
   const many = Array.from({ length: 25 }, (_, i) => ({ id: 'p' + i }))
   assert.equal(Model.RING_SLICES, 10)
   assert.equal(Model.faceCount(10), 1)
@@ -260,8 +263,21 @@ test('a face shows ten; more than ten is nine and More', () => {
   assert.deepEqual(ids(Model.faceSlices(many, 2)), ['p18', 'p19', 'p20', 'p21', 'p22', 'p23', 'p24', 'more'])
   // Turning past the last face comes back to the first.
   assert.deepEqual(ids(Model.faceSlices(many, 3)), ids(first))
-  assert.equal(Model.faceOf(8, 20), 0)
-  assert.equal(Model.faceOf(9, 20), 1)
+})
+
+test('the dial starts on its first page and only More turns it', () => {
+  // Thirteen conversions: two pages. Wherever it was, these all go back to the first, full page.
+  for (const event of ['open', 'files', 'wheel', 'preview'])
+    assert.equal(Model.faceAfter(event, 1, 2), 0, event)
+  // More and the mouse wheel: the next page, wrapping round.
+  assert.equal(Model.faceAfter('turn', 0, 2), 1)
+  assert.equal(Model.faceAfter('turn', 1, 2), 0)
+  assert.equal(Model.faceAfter('turn', 1, 3), 2)
+  assert.equal(Model.faceAfter('turn', 0, 1), 0)
+  // Switched some off: stay if the page still exists, else the first.
+  assert.equal(Model.faceAfter('fewer', 1, 2), 1)
+  assert.equal(Model.faceAfter('fewer', 2, 2), 0)
+  assert.equal(Model.nextFace(4, 5), 0)
 })
 
 test('hitTest finds centre, slices clockwise from the top, and outside', () => {
