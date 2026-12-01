@@ -420,11 +420,6 @@ function previewSlices(catalog, wheel, choices, installed) {
   return slices
 }
 
-// The face of a multi-face ring that shows the slice at `index`.
-function faceOf(index, total) {
-  return faceCount(total) === 1 || index < 0 ? 0 : Math.floor(index / (RING_SLICES - 1))
-}
-
 // One face holds RING_SLICES. More than that is dealt over several faces,
 // each ending in a "More" slice that turns to the next.
 var MORE = "more"

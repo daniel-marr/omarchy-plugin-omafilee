@@ -115,7 +115,15 @@ Item {
   readonly property var slices: Model.faceSlices(allSlices, face)
   readonly property int hoverIndex: hover.kind === "slice" && !busy ? hover.index : -1
   readonly property var hoverSlice: hoverIndex >= 0 && hoverIndex < slices.length ? slices[hoverIndex] : null
+  // The dial always starts on its first, full page: for another file type,
+  // new files, the preview starting or ending, and each opening. Only More
+  // and the mouse wheel turn it.
   onWheelIdChanged: face = 0
+  onPreviewingChanged: face = 0
+  onFilesChanged: face = 0
+  onOpenedChanged: face = 0
+  // Fewer conversions than the page shown had (some switched off): back to the first.
+  onFacesChanged: if (face >= faces) face = 0
 
   readonly property var icons: ({
     drop: String.fromCodePoint(0xF0552),
@@ -404,9 +412,6 @@ Item {
     if (!root.toolsKnown) return
     root.choices = Model.withChoice(wheel, root.choices, presetId, enabled, Model.defaultIds(root.catalog, wheel, root.installedTools))
     root.saveChoices()
-    // Turn the preview to the face where the slice just appeared.
-    if (enabled && root.previewing && wheel.id === root.wheelId)
-      root.face = Model.faceOf(root.allSlices.findIndex(function(s) { return s.id === presetId }), root.allSlices.length)
   }
 
   // While Formats is open, look for newly installed tools now and then, so
