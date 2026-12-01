@@ -3,8 +3,14 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-python3 -m json.tool "$root/manifest.json" >/dev/null
+for json in manifest.json engine.lock.json engine/filee.lock.json i18n/en.json; do
+  python3 -m json.tool "$root/$json" >/dev/null
+done
 bash -n "$root/scripts/dev-install.sh"
+bash -n "$root/engine/build.sh"
+bash -n "$root/engine/smoke.sh"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/engine/fetch-bundled.py"
+node --check "$root/scripts/dev-engine.mjs"
 node --test "$root"/tests/*.test.mjs
 
 if command -v omarchy >/dev/null 2>&1; then

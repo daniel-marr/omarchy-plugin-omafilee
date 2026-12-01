@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "daniel-marr.omafilee",
   "name": "OmaFilee",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "Daniel Marr",
   "license": "MIT",
-  "description": "Fast file conversion from your bar. Drag a file onto the donut (or pick one), choose the output format, done. Images, documents, video, audio and more.",
+  "description": "Drop files on the dial, pick a format, done. Every Filee conversion (images, PDF, office documents, video, audio, e-books and more), offline and in your theme. One-click set-up.",
   "kinds": [
     "bar-widget",
     "panel"
@@ -16,8 +16,8 @@
     "panel": "Converter.qml"
   },
   "barWidget": {
-    "displayName": "Filee converter",
-    "description": "Open the file conversion donut",
+    "displayName": "OmaFilee converter",
+    "description": "Open the file conversion dial",
     "category": "Utilities",
     "aliases": [
       "filee",

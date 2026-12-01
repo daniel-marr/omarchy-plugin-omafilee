@@ -16,6 +16,8 @@ BarWidget {
 
   readonly property var pluginShell: root.bar && root.bar.shell ? root.bar.shell : null
 
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
   function sync() {
     root.converterOpen = root.pluginShell ? root.pluginShell.isPluginOpen(root.pluginId) === true : false
   }
@@ -23,6 +25,14 @@ BarWidget {
   function toggle() {
     if (root.pluginShell) root.pluginShell.toggle(root.pluginId, "")
     else Quickshell.execDetached(["omarchy-shell", "-q", "shell", "toggle", root.pluginId, ""])
+    Qt.callLater(root.sync)
+  }
+
+  // Right-click: opens or closes Formats, with the donut beside it.
+  function openFormats() {
+    var payload = JSON.stringify({ formats: "toggle" })
+    if (root.pluginShell) root.pluginShell.summon(root.pluginId, payload)
+    else Quickshell.execDetached(["omarchy-shell", "-q", "shell", "summon", root.pluginId, payload])
     Qt.callLater(root.sync)
   }
 
@@ -51,7 +61,10 @@ BarWidget {
     fontSize: 16
     active: root.converterOpen
     activeColor: Commons.Color.accent
-    tooltipText: root.converterOpen ? "Close Filee converter" : "Open Filee converter"
-    onPressed: function(b) { if (b === Qt.LeftButton) root.toggle() }
+    tooltipText: strings.t(root.converterOpen ? "bar.close" : "bar.open")
+    onPressed: function(b) {
+      if (b === Qt.LeftButton) root.toggle()
+      else if (b === Qt.RightButton) root.openFormats()
+    }
   }
 }

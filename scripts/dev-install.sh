@@ -7,16 +7,13 @@ set -euo pipefail
 id="daniel-marr.omafilee"
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$id"
-files=(manifest.json BarWidget.qml Converter.qml FileeModel.js LICENSE NOTICE.md README.md)
+files=(manifest.json engine.lock.json BarWidget.qml Converter.qml FormatsWindow.qml FileeModel.js EngineInstall.js
+  i18n/en.json LICENSE NOTICE.md README.md)
 
 mkdir -p "$dest"
-for f in "${files[@]}"; do install -m 644 "$src/$f" "$dest/$f"; done
+for f in "${files[@]}"; do install -D -m 644 "$src/$f" "$dest/$f"; done
 [[ -f "$src/preview.png" ]] && install -m 644 "$src/preview.png" "$dest/preview.png"
 omarchy plugin validate "$dest"
-
-if ! command -v filee >/dev/null && [[ ! -x "$HOME/.local/bin/filee" ]]; then
-  echo "Note: the filee CLI is not installed yet; see README.md." >&2
-fi
 
 enabled() {
   omarchy plugin list --json | python3 -c \
