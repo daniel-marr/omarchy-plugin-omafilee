@@ -5,7 +5,7 @@ import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
   'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'commonFormat', 'isLiteralPath',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -263,6 +263,21 @@ test('a face shows ten; more than ten is nine and More, first page full', () => 
   assert.deepEqual(ids(Model.faceSlices(many, 2)), ['p18', 'p19', 'p20', 'p21', 'p22', 'p23', 'p24', 'more'])
   // Turning past the last face comes back to the first.
   assert.deepEqual(ids(Model.faceSlices(many, 3)), ids(first))
+})
+
+test('the dial starts on its first page and only More turns it', () => {
+  // Thirteen conversions: two pages. Wherever it was, these all go back to the first, full page.
+  for (const event of ['open', 'files', 'wheel', 'preview'])
+    assert.equal(Model.faceAfter(event, 1, 2), 0, event)
+  // More and the mouse wheel: the next page, wrapping round.
+  assert.equal(Model.faceAfter('turn', 0, 2), 1)
+  assert.equal(Model.faceAfter('turn', 1, 2), 0)
+  assert.equal(Model.faceAfter('turn', 1, 3), 2)
+  assert.equal(Model.faceAfter('turn', 0, 1), 0)
+  // Switched some off: stay if the page still exists, else the first.
+  assert.equal(Model.faceAfter('fewer', 1, 2), 1)
+  assert.equal(Model.faceAfter('fewer', 2, 2), 0)
+  assert.equal(Model.nextFace(4, 5), 0)
 })
 
 test('hitTest finds centre, slices clockwise from the top, and outside', () => {
