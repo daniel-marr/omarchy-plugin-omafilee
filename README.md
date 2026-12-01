@@ -45,7 +45,7 @@ Move the button with
 | Click the empty middle | Opens a file picker instead of dragging. |
 | Click the middle while files are loaded | Clears them. Right-click always clears. |
 | Click the middle while converting | Cancels. |
-| Click the middle when done | Opens the folder with the converted files. "Done" shows for a few seconds; then the dial is ready for the next files. |
+| Click the middle when done | Opens the folder with the converted files. "Done" shows for a few seconds; after that, or after one click, the dial is ready for the next files. |
 | Right-click the bar button | Opens or closes **Formats**: the switches for what the ring shows. |
 | **Super + drag** | Moves the dial, like any window. It opens there next time, always fully on screen; **Reset dial position** at the bottom of Formats puts it back top-right. |
 
@@ -104,12 +104,15 @@ omarchy-shell shell summon daniel-marr.omafilee '{"files":["/abs/a.heic","/abs/b
 omarchy-shell shell summon daniel-marr.omafilee '{"formats":true}'
 omarchy-shell shell summon daniel-marr.omafilee '{"setup":true}'
 omarchy-shell shell summon daniel-marr.omafilee '{"position":"reset"}'
+omarchy-shell shell summon daniel-marr.omafilee '{"pick":true}'
 ```
 
 Paths must be absolute; at most 200 files per call. Preset ids are the `id`
 fields under `presets` in the converter's `catalog.json` (see below for where
 it lives). `{"setup":true}` starts set-up, as a click on **Set up** does;
-`{"position":"reset"}` does what **Reset dial position** does.
+`{"position":"reset"}` does what **Reset dial position** does, and
+`{"pick":true}` opens the file picker, for a keybind that goes straight to
+choosing files.
 
 ## What it changes on your system
 

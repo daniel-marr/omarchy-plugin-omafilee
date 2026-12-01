@@ -136,6 +136,8 @@ Item {
   // opens the format switches; {"formats": "toggle"} opens or closes them.
   //   {"setup": true}
   // starts set-up when the engine isn't there yet, as a click on "Set up" does.
+  //   {"pick": true}
+  // opens the file picker, as a click on the empty middle does.
   //   {"position": "reset"}
   // puts the dial back in its default spot, top-right under the bar.
   function open(payloadJson) {
@@ -153,6 +155,7 @@ Item {
     }
     if (payload.setup === true && root.engineState === "missing") root.startSetup()
     if (payload.position === "reset") root.resetPosition()
+    if (payload.pick === true) root.pick()
     if (Array.isArray(payload.files))
       root.loadFiles(payload.files.slice(0, 200).filter(function(p) { return typeof p === "string" }))
     if (typeof payload.preset === "string" && /^[A-Za-z0-9._-]{1,48}$/.test(payload.preset)) {
@@ -169,8 +172,8 @@ Item {
     if (!root.opened || root.closing) return
     root.closing = true
     root.positionPending = true
-    clientsProc.running = true
-    monitorsProc.running = true
+    clientsProc.begin()
+    monitorsProc.begin()
     appearAnim.stop()
     vanishAnim.start()
   }
@@ -263,7 +266,7 @@ Item {
 
   function runSetupStep() {
     setupProc.command = root.setupStep.argv
-    setupProc.running = true
+    setupProc.begin()
   }
 
   function setupStepExited(exitCode, stdoutText, stderrText) {
@@ -338,7 +341,7 @@ Item {
     root.lastErrorLine = ""
     convertProc.command = [root.enginePaths.executable].concat(Model.convertArgs(usable, slice.id))
     root.busy = true
-    convertProc.running = true
+    convertProc.begin()
   }
 
   function cancel() {
@@ -433,7 +436,7 @@ Item {
   }
 
   function pick() {
-    if (root.ready && !pickProc.running) pickProc.running = true
+    if (root.ready && pickProc.waiting === 0) pickProc.begin()
   }
 
   function clicked(hit, button) {
@@ -444,7 +447,11 @@ Item {
       if (button === Qt.RightButton) { root.clearFiles(); return }
       if (root.busy) root.cancel()
       else if (root.previewing) return
-      else if (root.result && root.result.outputs.length > 0) root.openPath(Model.dirname(root.result.outputs[0]))
+      else if (root.result && root.result.outputs.length > 0) {
+        // Once: the next click on the middle picks new files.
+        root.openPath(Model.dirname(root.result.outputs[0]))
+        root.result = null
+      }
       else if (root.files.length > 0) root.clearFiles()
       else root.pick()
       return
@@ -598,11 +605,35 @@ Item {
 
   // ------------------------------------------------------------ processes
 
-  Process {
+  // A command whose output is read when it ends. A process can exit before
+  // its output has all arrived, so the answer comes only once both have
+  // happened: the exit, and the end of each collected stream (`streams`).
+  // Read too early, a collector can still hold the previous run's text.
+  component Job: Process {
+    property int streams: 1
+    property int exitCode: 0
+    property int waiting: 0
+    signal finished(int exitCode)
+    function begin() {
+      exitCode = 0
+      waiting = streams + 1
+      running = true
+    }
+    function step() {
+      if (waiting > 0 && --waiting === 0) finished(exitCode)
+    }
+    onExited: function(code) {
+      exitCode = code
+      step()
+    }
+  }
+
+  Job {
     id: setupProc
-    stdout: StdioCollector { id: setupOut; waitForEnd: true }
-    stderr: StdioCollector { id: setupErr; waitForEnd: true }
-    onExited: function(exitCode) { root.setupStepExited(exitCode, setupOut.text, setupErr.text) }
+    streams: 2
+    stdout: StdioCollector { id: setupOut; waitForEnd: true; onStreamFinished: setupProc.step() }
+    stderr: StdioCollector { id: setupErr; waitForEnd: true; onStreamFinished: setupProc.step() }
+    onFinished: function(exitCode) { root.setupStepExited(exitCode, setupOut.text, setupErr.text) }
   }
 
   // How much of the archive has arrived, for the arc and the centre text.
@@ -641,19 +672,19 @@ Item {
     }
   }
 
-  Process {
+  Job {
     id: convertProc
     environment: root.engineEnvironment
-    stdout: StdioCollector { id: convertOut; waitForEnd: true }
+    stdout: StdioCollector { id: convertOut; waitForEnd: true; onStreamFinished: convertProc.step() }
     stderr: SplitParser { onRead: function(line) { root.convertLine(line) } }
-    onExited: function(exitCode) { root.finishConvert(exitCode, convertOut.text) }
+    onFinished: function(exitCode) { root.finishConvert(exitCode, convertOut.text) }
   }
 
-  Process {
+  Job {
     id: pickProc
     command: ["omarchy-file-select", "--title", strings.t("picker.title"), "--multiple"]
-    stdout: StdioCollector { id: pickOut; waitForEnd: true }
-    onExited: function(exitCode) {
+    stdout: StdioCollector { id: pickOut; waitForEnd: true; onStreamFinished: pickProc.step() }
+    onFinished: function(exitCode) {
       if (exitCode === 0) root.loadFiles(String(pickOut.text || "").split("\n"))
     }
   }
@@ -764,7 +795,7 @@ Item {
 
   // Both answers in: save where the dial is, then hide it.
   function positionRead() {
-    if (!root.closing || clientsProc.running || monitorsProc.running) return
+    if (!root.closing || clientsProc.waiting > 0 || monitorsProc.waiting > 0) return
     var clients = null, monitors = null
     try { clients = JSON.parse(clientsOut.text) } catch (e) {}
     try { monitors = JSON.parse(monitorsOut.text) } catch (e) {}
@@ -798,17 +829,17 @@ Item {
   }
 
   Process { id: placeProc }
-  Process {
+  Job {
     id: clientsProc
     command: ["hyprctl", "-j", "clients"]
-    stdout: StdioCollector { id: clientsOut; waitForEnd: true }
-    onExited: root.positionRead()
+    stdout: StdioCollector { id: clientsOut; waitForEnd: true; onStreamFinished: clientsProc.step() }
+    onFinished: root.positionRead()
   }
-  Process {
+  Job {
     id: monitorsProc
     command: ["hyprctl", "-j", "monitors"]
-    stdout: StdioCollector { id: monitorsOut; waitForEnd: true }
-    onExited: root.positionRead()
+    stdout: StdioCollector { id: monitorsOut; waitForEnd: true; onStreamFinished: monitorsProc.step() }
+    onFinished: root.positionRead()
   }
   // Hyprland didn't answer in time: close anyway, keeping the last position.
   Timer {
