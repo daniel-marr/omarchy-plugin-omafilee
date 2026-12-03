@@ -146,6 +146,8 @@ Item {
   // opens the format switches; {"formats": "toggle"} opens or closes them.
   //   {"setup": true}
   // starts set-up when the engine isn't there yet, as a click on "Set up" does.
+  //   {"cancel": true}
+  // cancels the conversion running, as a click on the middle does.
   //   {"pick": true}
   // opens the file picker, as a click on the empty middle does.
   //   {"position": "reset"}
@@ -166,6 +168,7 @@ Item {
     if (payload.setup === true && root.engineState === "missing") root.startSetup()
     if (payload.position === "reset") root.resetPosition()
     if (payload.pick === true) root.pick()
+    if (payload.cancel === true && root.busy) root.cancel()
     if (Array.isArray(payload.files))
       root.loadFiles(payload.files.slice(0, 200).filter(function(p) { return typeof p === "string" }))
     if (typeof payload.preset === "string" && /^[A-Za-z0-9._-]{1,48}$/.test(payload.preset)) {
@@ -237,6 +240,11 @@ Item {
   function clearFiles() {
     root.files = []
     root.result = null
+  }
+
+  // A cancel is not a failure: the files stay loaded and the middle says so.
+  function showCancelled() {
+    root.result = { ok: false, cancelled: true, done: 0, failed: 0, outputs: [], error: "", needs: [], failedSources: [] }
   }
 
   function showError(message) {
@@ -362,15 +370,72 @@ Item {
     root.activeSlice = slice
     root.fractions = ({})
     root.progress = 0
-    root.converting = usable.length
     root.lastErrorLine = ""
-    convertProc.command = [root.enginePaths.executable].concat(Model.convertArgs(usable, slice.id))
+    root.cancelling = false
     root.busy = true
+    // First make sure every one is a file: a folder named like one
+    // ("photos.png") would otherwise go to the converter whole.
+    root.checking = usable
+    checkProc.command = ["find", "-L"].concat(usable.map(function(f) { return f.path }))
+      .concat(["-maxdepth", "0", "-type", "f", "-print0"])
+    checkProc.begin()
+  }
+
+  property var checking: []
+  property bool cancelling: false
+
+  function filesChecked(listing) {
+    var files = Model.regularFiles(root.checking, listing)
+    root.checking = []
+    if (root.cancelling || files.length === 0) {
+      root.busy = false
+      if (root.cancelling) root.showCancelled()
+      else root.showError(strings.t("error.notFiles"))
+      return
+    }
+    root.converting = files.length
+    // In a session of its own, so cancelling can stop the helpers the
+    // converter starts (FFmpeg, LibreOffice...) along with it. SIGINT is
+    // Filee's clean cancel; the shell ignores it, and a child inherits that,
+    // so it is turned back on for the converter.
+    convertProc.command = ["env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
+      .concat(Model.convertArgs(files, root.activeSlice.id))
     convertProc.begin()
   }
 
+  // Stops the conversion and every program it started. The converter is
+  // asked first (SIGINT is Filee's own cancel: it stops its helpers and
+  // removes what they had half written); after up to five seconds, anything
+  // still running in its session is stopped too. The session is used only
+  // once it is known to be the converter's own, never the shell's; if it
+  // can't be told apart, only the converter is stopped.
   function cancel() {
-    if (convertProc.running) convertProc.signal(15)
+    root.cancelling = true
+    if (!convertProc.running) return
+    stopProc.command = ["sh", "-c", root.stopScript, "omafilee-stop", String(convertProc.processId)]
+    stopProc.running = true
+  }
+
+  readonly property string stopScript: [
+    "p=$1",
+    "sid() { ps -o sid= -p \"$1\" 2>/dev/null | tr -d ' '; }",
+    "me=$(sid \"$PPID\")",
+    "s=$(sid \"$p\")",
+    // setsid --wait forks when it can't make its own session: then it is the
+    // child that leads the converter's session.
+    "if [ \"$s\" = \"$me\" ]; then p=$(pgrep -P \"$p\" | head -n 1); s=$(sid \"$p\"); fi",
+    "[ -n \"$s\" ] && [ \"$s\" != \"$me\" ] && [ \"$s\" = \"$p\" ] || exit 1",
+    "kill -INT \"$p\" 2>/dev/null",
+    "i=0; while kill -0 \"$p\" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done",
+    "pkill -TERM -s \"$s\" 2>/dev/null",
+    "exit 0"
+  ].join("\n")
+
+  Process {
+    id: stopProc
+    onExited: function(code) {
+      if (code !== 0 && convertProc.running) convertProc.signal(15)
+    }
   }
 
   // A line of the engine's stderr: a progress event, or the words of an error.
@@ -389,6 +454,11 @@ Item {
 
   function finishConvert(exitCode, stdoutText) {
     root.busy = false
+    if (root.cancelling) {
+      root.cancelling = false
+      root.showCancelled()
+      return
+    }
     var parsed = Model.parseResult(stdoutText)
     if (!parsed.ok) {
       root.showError(root.lastErrorLine !== "" ? root.lastErrorLine
@@ -503,6 +573,7 @@ Item {
       : root.hover.kind === "center" ? strings.t("center.drop")
       : root.filesTitle(root.dragFiles)
     if (root.hoverSlice && root.files.length > 0) return root.sliceTitle(root.hoverSlice)
+    if (root.result && root.result.cancelled) return strings.t("center.cancelled")
     if (root.result) return root.result.ok ? strings.t("center.done")
       : root.result.done > 0 ? strings.tn("center.failedCount", root.result.failed).arg(Commons.I18n.formatNumber(root.result.failed, 0))
       : strings.t("center.failed")
@@ -686,6 +757,12 @@ Item {
         if (tools) root.toolsKnown = true
       }
     }
+  }
+
+  Job {
+    id: checkProc
+    stdout: StdioCollector { id: checkOut; waitForEnd: true; onStreamFinished: checkProc.step() }
+    onFinished: root.filesChecked(checkOut.text)
   }
 
   Job {

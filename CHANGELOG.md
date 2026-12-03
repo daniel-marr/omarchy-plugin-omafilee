@@ -36,6 +36,14 @@ OmaFilee now brings its own converter and is set up with one click.
   Omarchy 4.6 gives floating windows (its minimize, maximize and tile buttons
   don't suit them); Formats has its own close button. If Hyprland closes the
   dial (Super + W), OmaFilee notices, so the bar button stays in step.
+- **Files are what you chose:** a dropped link to a file on another computer
+  is refused rather than read as a local path, file names are kept exactly
+  (no trimmed spaces), and a folder named like a file (`photos.png`) is
+  never sent to the converter.
+- **Cancel stops everything:** the converter runs in its own session and is
+  cancelled the way Filee cancels (it stops FFmpeg, LibreOffice and the like,
+  and removes half-written output); anything still running after five
+  seconds is stopped too.
 - The dial window is now titled `OmaFilee Dial`, so rules left by 0.1.0 no
   longer apply to it.
 

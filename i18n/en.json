@@ -63,5 +63,7 @@
   "formats.resetPosition": "Reset dial position",
   "center.file": "File",
   "center.sameFiles": "%1 × %2",
-  "formats.close": "Close"
+  "formats.close": "Close",
+  "center.cancelled": "Cancelled",
+  "error.notFiles": "Only files can be converted"
 }
