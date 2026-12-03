@@ -131,7 +131,9 @@ choosing files.
 - **Hyprland rules, at runtime only.** When the shell loads the plugin, it runs
   `hyprctl eval` to register rules that match only its own dial window
   (class `org.quickshell`, title `OmaFilee Dial`): float, pin, no border,
-  shadow or blur, no Hyprland animation (the dial draws its own), don't take
+  shadow or blur, no Hyprland animation (the dial draws its own), no
+  Omarchy titlebar (4.6 and later; the Formats window opts out too and has
+  its own close button), don't take
   focus when opening, place it where you last left
   it (top-right under the bar at first), always fully on screen, and raise
   above other windows when focus changes. They're registered again after
@@ -186,7 +188,7 @@ your switches kept, `~/.config/omafilee`.
   installed (see Inactive conversions).
 - **The dial opens as a tiled window:** the runtime rules didn't register.
   `hyprctl repl 'return tostring(_G.omafilee_rules)'` should print
-  `omafilee-5`; check the shell log with
+  `omafilee-6`; check the shell log with
   `quickshell log -p /usr/share/omarchy/shell | grep omafilee`.
 
 ## How the converter is built

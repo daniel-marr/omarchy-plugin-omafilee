@@ -62,5 +62,6 @@
   "formats.needs": "Needs %1",
   "formats.resetPosition": "Reset dial position",
   "center.file": "File",
-  "center.sameFiles": "%1 × %2"
+  "center.sameFiles": "%1 × %2",
+  "formats.close": "Close"
 }

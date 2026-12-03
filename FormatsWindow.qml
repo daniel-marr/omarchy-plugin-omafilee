@@ -154,7 +154,7 @@ FloatingWindow {
   readonly property string fontFamily: Style.font.family
   readonly property real pad: Style.space(16)
   readonly property real dim: 0.4
-  readonly property var icons: ({ drag: String.fromCodePoint(0xF01DD) })
+  readonly property var icons: ({ drag: String.fromCodePoint(0xF01DD), close: String.fromCodePoint(0xF0156) })
 
   function t(key) {
     return win.texts ? win.texts.t(key) : key
@@ -260,9 +260,21 @@ FloatingWindow {
         }
       }
 
+      // Closes Formats. The window has no titlebar (see Converter.qml's rules);
+      // Escape and a right-click on the bar button close it too.
+      Button {
+        id: closeButton
+        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+        iconText: win.icons.close
+        tooltipText: win.t("formats.close")
+        foreground: win.fg
+        accent: win.accent
+        onClicked: win.closeRequested()
+      }
+
       Button {
         id: reset
-        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+        anchors { right: closeButton.left; rightMargin: Style.space(6); verticalCenter: parent.verticalCenter }
         text: win.t("formats.reset")
         foreground: win.fg
         accent: win.accent

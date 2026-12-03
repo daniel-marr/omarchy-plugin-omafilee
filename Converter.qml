@@ -713,7 +713,7 @@ Item {
   // Hyprland's Lua state, so they are registered again on config.reloaded;
   // the version guard stops a shell restart from adding duplicates.
   readonly property string hyprLua: [
-    "local V = 'omafilee-5'",
+    "local V = 'omafilee-6'",
     "if _G.omafilee_rules == V then return end",
     "_G.omafilee_rules = V",
     "local GAP, SHADOW = " + Math.round(Style.gapsOut) + ", " + Math.round(root.shadowMargin),
@@ -749,6 +749,15 @@ Item {
     // animating the window as well would show any placement as a slide.
     "  no_anim = true,",
     "})",
+    // Omarchy 4.6 gives every floating window a titlebar (the hyprbars
+    // plugin), with minimize, maximize, tile and close. None of those suit a
+    // fixed, pinned dial or the fixed-size Formats window, which have their own
+    // ways to close, so both opt out the way Omarchy's own overlays do. Only
+    // where the plugin is loaded: the rule means nothing to Hyprland without it.
+    "if hl.plugin and hl.plugin.hyprbars then",
+    "  hl.window_rule({ match = MATCH, ['hyprbars:no_bar'] = true })",
+    "  hl.window_rule({ match = { class = '^org\\\\.quickshell$', title = '^OmaFilee Formats$' }, ['hyprbars:no_bar'] = true })",
+    "end",
     // Places the dial before it maps, so it appears where it will stay. A
     // named rule: registering it again replaces it.
     "local function placing_rule()",
@@ -921,6 +930,10 @@ Item {
     id: win
     // The Hyprland rules above match this title exactly.
     title: "OmaFilee Dial"
+    // Closed by Hyprland rather than by OmaFilee (Super + W, say): mark the
+    // dial closed in the shell too, so the bar button and the dial agree.
+    onClosed: if (root.opened && !root.closing)
+      Quickshell.execDetached(["omarchy-shell", "-q", "shell", "hide", "daniel-marr.omafilee"])
     visible: root.opened
     implicitWidth: root.side
     implicitHeight: root.side
