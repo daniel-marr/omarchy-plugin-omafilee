@@ -568,12 +568,21 @@ function dirname(path) {
   return i <= 0 ? "/" : s.slice(0, i)
 }
 
+// A dropped file URL as a local path, or "" for anything that isn't a file on
+// this machine: only file:///path and file://localhost/path. A URL naming
+// another host (file://server/share/x) is refused rather than read as the
+// same path here. The path is decoded and otherwise kept exactly.
 function urlToPath(url) {
   var s = String(url || "")
-  if (s.indexOf("file://") !== 0) return s.charAt(0) === "/" ? s : ""
-  s = s.slice(7)
-  if (s.charAt(0) !== "/") s = s.slice(s.indexOf("/"))
-  try { return decodeURIComponent(s) } catch (e) { return "" }
+  if (s.indexOf("file://") !== 0) return s.charAt(0) === "/" && s.indexOf("\u0000") < 0 ? s : ""
+  var rest = s.slice(7)
+  var slash = rest.indexOf("/")
+  if (slash < 0) return ""
+  var host = rest.slice(0, slash).toLowerCase()
+  if (host !== "" && host !== "localhost") return ""
+  var path
+  try { path = decodeURIComponent(rest.slice(slash)) } catch (e) { return "" }
+  return path.charAt(0) === "/" && path.indexOf("\u0000") < 0 ? path : ""
 }
 
 // "archive.tar.gz" should resolve to tar.gz before gz.
@@ -587,13 +596,15 @@ function formatForPath(path, extMap) {
   return ""
 }
 
-// Absolute, de-duplicated paths as file records.
+// Absolute, de-duplicated paths as file records. A path is kept exactly as
+// given (a name may start or end with spaces); empty lines, relative paths and
+// paths with NUL in them are dropped.
 function toFiles(paths, extMap) {
   var seen = ({})
   var out = []
   paths.forEach(function(p) {
-    var path = String(p || "").trim()
-    if (path.charAt(0) !== "/" || seen[path]) return
+    var path = String(p === undefined || p === null ? "" : p)
+    if (path.charAt(0) !== "/" || path.indexOf("\u0000") >= 0 || seen[path]) return
     seen[path] = true
     out.push({ path: path, name: basename(path), format: formatForPath(path, extMap) })
   })
@@ -608,6 +619,14 @@ function commonFormat(files) {
   if (files.length === 0) return ""
   var first = files[0].format
   return files.every(function(f) { return f.format === first }) ? first : ""
+}
+
+// The files `find -L <paths> -maxdepth 0 -type f -print0` listed: regular
+// files (or links to them), never folders, however a folder is named.
+function regularFiles(files, listing) {
+  var found = ({})
+  String(listing || "").split("\u0000").forEach(function(path) { if (path !== "") found[path] = true })
+  return files.filter(function(f) { return found[f.path] === true })
 }
 
 function isLiteralPath(path) {

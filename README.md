@@ -105,6 +105,7 @@ omarchy-shell shell summon daniel-marr.omafilee '{"formats":true}'
 omarchy-shell shell summon daniel-marr.omafilee '{"setup":true}'
 omarchy-shell shell summon daniel-marr.omafilee '{"position":"reset"}'
 omarchy-shell shell summon daniel-marr.omafilee '{"pick":true}'
+omarchy-shell shell summon daniel-marr.omafilee '{"cancel":true}'
 ```
 
 Paths must be absolute; at most 200 files per call. Preset ids are the `id`
@@ -112,7 +113,8 @@ fields under `presets` in the converter's `catalog.json` (see below for where
 it lives). `{"setup":true}` starts set-up, as a click on **Set up** does;
 `{"position":"reset"}` does what **Reset dial position** does, and
 `{"pick":true}` opens the file picker, for a keybind that goes straight to
-choosing files.
+choosing files; `{"cancel":true}` cancels a conversion, as a click on the
+middle does.
 
 ## What it changes on your system
 

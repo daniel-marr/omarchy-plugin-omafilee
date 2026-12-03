@@ -5,7 +5,7 @@ import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
   'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'commonFormat', 'isLiteralPath',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'regularFiles', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -89,9 +89,30 @@ test('commonFormat names files by their shared type', () => {
   assert.equal(Model.commonFormat([]), '')
 })
 
-test('urlToPath decodes file URLs and rejects others', () => {
+test('urlToPath takes only local file URLs, and keeps the path exactly', () => {
   assert.equal(Model.urlToPath('file:///home/d/My%20File.png'), '/home/d/My File.png')
+  assert.equal(Model.urlToPath('file://localhost/home/d/a.png'), '/home/d/a.png')
+  assert.equal(Model.urlToPath('file://LOCALHOST/home/d/a.png'), '/home/d/a.png')
+  // Another host's file is not this machine's file of the same path.
+  assert.equal(Model.urlToPath('file://server/etc/passwd'), '')
+  assert.equal(Model.urlToPath('file://server'), '')
   assert.equal(Model.urlToPath('https://example.com/a'), '')
+  // Spaces at either end are part of the name.
+  assert.equal(Model.urlToPath('file:///home/d/%20report.pdf%20'), '/home/d/ report.pdf ')
+  assert.equal(Model.urlToPath('file:///home/d/a%00.png'), '')
+  assert.equal(Model.urlToPath('file:///home/%E0%A4%A'), '')
+})
+
+test('toFiles keeps names exactly and drops what is not an absolute path', () => {
+  const list = files(['/a/ report.pdf ', '', 'rel.png', '/a/x\u0000.png', '/a/ report.pdf '])
+  assert.deepEqual(plain(list).map(f => f.path), ['/a/ report.pdf '])
+})
+
+test('regularFiles keeps only what find listed as a file', () => {
+  const list = files(['/a/photo.png', '/a/folder.png', '/a/ gone.png'])
+  // find -print0 output: NUL after each regular file it found.
+  assert.deepEqual(plain(Model.regularFiles(list, '/a/photo.png\u0000')).map(f => f.path), ['/a/photo.png'])
+  assert.deepEqual(plain(Model.regularFiles(list, '')), [])
 })
 
 test('selectWheel follows Filee ProfileSelector', () => {
