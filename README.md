@@ -188,7 +188,7 @@ your switches kept, `~/.config/omafilee`.
   installed (see Inactive conversions).
 - **The dial opens as a tiled window:** the runtime rules didn't register.
   `hyprctl repl 'return tostring(_G.omafilee_rules)'` should print
-  `omafilee-5`; check the shell log with
+  `omafilee-6`; check the shell log with
   `quickshell log -p /usr/share/omarchy/shell | grep omafilee`.
 
 ## How the converter is built
