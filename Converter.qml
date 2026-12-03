@@ -355,7 +355,8 @@ Item {
   }
 
   function convert(slice) {
-    if (root.busy || !slice || !root.ready) return
+    // Not while a cancel is still finishing: its fallback belongs to the old run.
+    if (root.busy || stopProc.running || !slice || !root.ready) return
     var wildcard = root.files.find(function(f) { return !Model.isLiteralPath(f.path) })
     if (wildcard) {
       root.showError(strings.t("error.rename"))
@@ -383,14 +384,31 @@ Item {
 
   property var checking: []
   property bool cancelling: false
+  property bool checkTimedOut: false
 
+  // The file check stats every input; on a stalled network mount it could
+  // hang, so it gets a limit.
+  Timer {
+    interval: 15000
+    running: checkProc.running
+    onTriggered: {
+      root.checkTimedOut = true
+      checkProc.signal(15)
+    }
+  }
+
+  // All or nothing: a folder, or a file that can't be read, stops the whole
+  // conversion with every file still loaded. Converting the rest would report
+  // success for a merged PDF that silently lacks one of its inputs.
   function filesChecked(listing) {
     var files = Model.regularFiles(root.checking, listing)
+    var complete = files.length === root.checking.length
     root.checking = []
-    if (root.cancelling || files.length === 0) {
+    if (root.cancelling || !complete) {
       root.busy = false
       if (root.cancelling) root.showCancelled()
-      else root.showError(strings.t("error.notFiles"))
+      else root.showError(strings.t(root.checkTimedOut ? "error.checkTimeout" : "error.notFiles"))
+      root.checkTimedOut = false
       return
     }
     root.converting = files.length
@@ -411,10 +429,16 @@ Item {
   // can't be told apart, only the converter is stopped.
   function cancel() {
     root.cancelling = true
-    if (!convertProc.running) return
-    stopProc.command = ["sh", "-c", root.stopScript, "omafilee-stop", String(convertProc.processId)]
+    if (checkProc.running) checkProc.signal(15)
+    if (!convertProc.running || stopProc.running) return
+    root.stoppingPid = convertProc.processId
+    stopProc.command = ["sh", "-c", root.stopScript, "omafilee-stop", String(root.stoppingPid)]
     stopProc.running = true
   }
+
+  // The converter a cancel is aimed at: its fallback signal goes to that
+  // process only, never to a conversion started after it.
+  property int stoppingPid: 0
 
   readonly property string stopScript: [
     "p=$1",
@@ -434,7 +458,8 @@ Item {
   Process {
     id: stopProc
     onExited: function(code) {
-      if (code !== 0 && convertProc.running) convertProc.signal(15)
+      if (code !== 0 && convertProc.running && convertProc.processId === root.stoppingPid) convertProc.signal(15)
+      root.stoppingPid = 0
     }
   }
 
