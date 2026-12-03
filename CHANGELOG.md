@@ -32,6 +32,10 @@ OmaFilee now brings its own converter and is set up with one click.
   saved next to the originals); reading the Filee app's arranged donuts
   (`~/.config/Filee/profiles.json`); the "Caption" slice, which Filee supports
   on Windows only.
+- **Omarchy 4.6 titlebars:** the dial and Formats opt out of the titlebar
+  Omarchy 4.6 gives floating windows (its minimize, maximize and tile buttons
+  don't suit them); Formats has its own close button. If Hyprland closes the
+  dial (Super + W), OmaFilee notices, so the bar button stays in step.
 - The dial window is now titled `OmaFilee Dial`, so rules left by 0.1.0 no
   longer apply to it.
 
