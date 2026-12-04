@@ -249,20 +249,52 @@ class CheckFilesTest(unittest.TestCase):
         self.assertEqual([f["ok"] for f in result["files"]], [False, False])
         self.assertFalse(result["stagingFailed"])
 
+    def test_folder_is_bound_to_the_walk_that_opened_the_file(self):
+        # shared/private/photo.png: someone renames "private" away and puts
+        # their own folder there right after the file is opened. The folder
+        # reported is still the one the file was opened from, so placing
+        # into the replacement is refused.
+        shared = self.shared()
+        private = os.path.join(shared, "private")
+        os.mkdir(private, 0o700)
+        photo = self.write(os.path.join(private, "photo.png"))
+        real = check_files.walk
+
+        def then_swap(*args, **kwargs):
+            walked = real(*args, **kwargs)
+            if not os.path.exists(private + ".old"):
+                os.rename(private, private + ".old")
+                os.mkdir(private, 0o777)
+            return walked
+
+        check_files.walk = then_swap
+        try:
+            result = self.run_check([photo])
+        finally:
+            check_files.walk = real
+        entry = result["files"][0]
+        self.assertTrue(entry["ok"])
+        st = os.stat(private + ".old")
+        self.assertEqual(entry["folder"], [str(st.st_dev), str(st.st_ino)])
+        self.write(os.path.join(result["results"], "photo.webp"), b"converted")
+        device, inode = (int(n) for n in entry["folder"])
+        outcome = check_files.place(result["results"], entry["dir"], device, inode, entry["mode"], self.uid, top=self.tmp)
+        self.assertTrue(outcome["folderChanged"])
+        self.assertEqual(os.listdir(private), [])
+
     def test_copy_comes_from_the_checked_handle(self):
         # Once checked, the file is copied from the handle the check opened:
         # swapping the name afterwards changes nothing.
         shared = self.shared()
         photo = self.write(os.path.join(shared, "photo.png"), b"checked")
-        fd, parent, trusted, _ = check_files.walk(photo, self.uid, self.tmp)
+        walked = check_files.walk(photo, self.uid, self.tmp)
         try:
-            self.assertFalse(trusted)
+            self.assertFalse(walked.trusted)
             os.rename(photo, os.path.join(shared, "old.png"))
             self.write(photo, b"swapped in")
-            copy = check_files.stage(fd, "photo.png", self.staging, 0)
+            copy = check_files.stage(walked.fd, "photo.png", self.staging, 0)
         finally:
-            os.close(fd)
-            os.close(parent)
+            walked.close()
         self.assertEqual(self.read(copy), b"checked")
 
 
@@ -347,7 +379,7 @@ class PlaceTest(unittest.TestCase):
             if copied:
                 raise OSError(28, "No space left on device")
             copied.append(name)
-            real(source, dest_fd, name, mode)
+            return real(source, dest_fd, name, mode)
 
         check_files.place_file = full_disk
         try:
@@ -360,6 +392,49 @@ class PlaceTest(unittest.TestCase):
         # Nothing half done beside the original, and the next try gets the plain name.
         self.assertEqual(os.listdir(self.folder), [])
         self.assertEqual(list(self.place()["placed"].values()), [os.path.join(self.folder, "doc")])
+
+    def test_a_folder_renamed_over_a_new_one_is_left_alone(self):
+        # Between making "doc" and opening it, someone renames one of this
+        # user's folders over it. Nothing is written into it, and nothing
+        # in it is removed.
+        pages = os.path.join(self.results, "doc")
+        os.mkdir(pages)
+        self.write(os.path.join(pages, "p1.png"))
+        mine = os.path.join(self.folder, "mine")
+        os.mkdir(mine)
+        self.write(os.path.join(mine, "keep.txt"), b"keep")
+        real = os.mkdir
+
+        def then_swap(name, mode=0o777, *, dir_fd=None):
+            real(name, mode, dir_fd=dir_fd)
+            if name == "doc" and dir_fd is not None:
+                os.rename(mine, os.path.join(self.folder, "doc"))
+
+        os.mkdir = then_swap
+        try:
+            outcome = self.place()
+        finally:
+            os.mkdir = real
+        self.assertEqual(outcome["placed"], {})
+        self.assertEqual(outcome["failed"], [pages])
+        self.assertEqual(os.listdir(os.path.join(self.folder, "doc")), ["keep.txt"])
+
+    def test_a_file_that_fails_to_copy_leaves_nothing(self):
+        # Written without a name, named only once complete.
+        self.write(os.path.join(self.results, "photo.webp"), b"x" * 10)
+        real = check_files.copy_all
+
+        def full_disk(src, out):
+            os.write(out, b"half")
+            raise OSError(28, "No space left on device")
+
+        check_files.copy_all = full_disk
+        try:
+            outcome = self.place()
+        finally:
+            check_files.copy_all = real
+        self.assertEqual(outcome["failed"], [os.path.join(self.results, "photo.webp")])
+        self.assertEqual(os.listdir(self.folder), [])
 
     def test_a_folder_that_changed_gets_nothing(self):
         self.write(os.path.join(self.results, "photo.webp"))

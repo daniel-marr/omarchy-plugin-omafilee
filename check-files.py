@@ -49,6 +49,7 @@ Exit codes: 0 done (see the JSON), 2 wrong arguments. Started by
 Converter.qml with python3 -I. Standard library only.
 """
 
+import errno
 import json
 import os
 import stat
@@ -98,17 +99,32 @@ def joined(names):
     return "/" + "/".join(part for name in names for part in parts_of(name))
 
 
-def walk(path, uid, top="/", want_dir=False):
-    """Opens what `path` names, one part at a time from `top`.
+class Walked:
+    """What walk() opened. `fd`: the file (or, with want_dir, the folder).
+    `path`: with want_dir, the folder's path as walked (links resolved).
+    `chosen_fd`, `chosen`: the folder the path's own last part was looked up
+    in (for a link, the link's folder), opened in this same walk, and its
+    path as walked. `trusted`: nobody but this user or root could have
+    changed any part of the way, and it went through no link, "." or "..".
+    close() closes what is open."""
 
-    Returns (fd, parent_fd, trusted, walked): the open file (or folder,
-    with want_dir), the folder it was found in, whether nobody but this user
-    or root could have changed any part of the way there, links and "." or
-    ".." included, and the path actually walked, every link resolved: the
-    folder's own with want_dir, else the file's folder. The caller closes
-    both fds. Raises Refused."""
+    def __init__(self, fd, path, chosen_fd, chosen, trusted):
+        self.fd, self.path, self.chosen_fd, self.chosen, self.trusted = fd, path, chosen_fd, chosen, trusted
+
+    def close(self):
+        for fd in (self.fd, self.chosen_fd):
+            if fd is not None:
+                os.close(fd)
+
+
+def walk(path, uid, top="/", want_dir=False):
+    """Opens what `path` names, one part at a time from `top`, never letting
+    the system follow a link on its own. Returns a Walked; raises Refused."""
     top = top.rstrip("/") or "/"
     if not (path == top or path.startswith(top.rstrip("/") + "/")):
+        raise Refused(path)
+    original = parts_of(path[len(top.rstrip("/")):])
+    if not want_dir and (not original or original[-1] in (".", "..")):
         raise Refused(path)
     try:
         root_fd = os.open(top, DIR_FLAGS)
@@ -119,12 +135,16 @@ def walk(path, uid, top="/", want_dir=False):
     stack = [root_fd]
     # The name of each folder in `stack`, from the top: the walked path.
     names = [top]
-    pending = parts_of(path[len(top.rstrip("/")):])
+    # Each part, and whether it is the last part of `path` itself (not of a
+    # link's target): its folder is the one the file was chosen in.
+    pending = [(part, i == len(original) - 1) for i, part in enumerate(original)]
     trusted = True
     links = 0
+    chosen_fd = None
+    chosen = ""
     try:
         while pending:
-            part = pending.pop(0)
+            part, own_last = pending.pop(0)
             if part == ".":
                 trusted = False
                 continue
@@ -136,6 +156,9 @@ def walk(path, uid, top="/", want_dir=False):
                 continue
             here = stack[-1]
             last = not pending
+            if own_last and not want_dir:
+                chosen_fd = os.dup(here)
+                chosen = joined(names)
             safe_entry = only_trusted_can_change(here, part, uid)
             try:
                 st = os.lstat(part, dir_fd=here)
@@ -163,7 +186,7 @@ def walk(path, uid, top="/", want_dir=False):
                     stack = [restart]
                     names = [base]
                     target = target[len(base.rstrip("/")):]
-                pending = parts_of(target) + pending
+                pending = [(p, False) for p in parts_of(target)] + pending
                 continue
             trusted = trusted and safe_entry
             if last and not want_dir:
@@ -176,8 +199,9 @@ def walk(path, uid, top="/", want_dir=False):
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     os.close(fd)
                     raise Refused(path)
-                parent = stack.pop()
-                return fd, parent, trusted, joined(names)
+                walked = Walked(fd, "", chosen_fd, chosen, trusted)
+                chosen_fd = None
+                return walked
             try:
                 fd = os.open(part, DIR_FLAGS, dir_fd=here)
             except OSError as error:
@@ -187,17 +211,12 @@ def walk(path, uid, top="/", want_dir=False):
         if not want_dir:
             # Ended on a folder where a file was wanted.
             raise Refused(path)
-        if len(stack) < 2:
-            # The top itself (/): its own parent, as the system has it.
-            fd = stack.pop()
-            return fd, os.dup(fd), trusted, joined(names)
-        walked = joined(names)
-        fd = stack.pop()
-        parent = stack.pop()
-        return fd, parent, trusted, walked
+        return Walked(stack.pop(), joined(names), None, "", trusted)
     finally:
         for fd in stack:
             os.close(fd)
+        if chosen_fd is not None:
+            os.close(chosen_fd)
 
 
 def copy_into(fd, target):
@@ -258,23 +277,18 @@ def check(staging, paths, uid, top="/"):
         if not path.startswith("/"):
             continue
         try:
-            fd, parent, trusted, _ = walk(path, uid, top)
+            walked = walk(path, uid, top)
         except (Refused, OSError):
             continue
+        fd = walked.fd
         try:
-            # Results go beside the file as chosen (a link: beside the link),
-            # in its folder opened the same way.
-            chosen = walk(os.path.dirname(path), uid, top, want_dir=True)
-        except (Refused, OSError):
-            os.close(fd)
-            os.close(parent)
-            continue
-        try:
-            folder = os.fstat(chosen[0])
+            # Results go beside the file as chosen (a link: beside the link):
+            # the folder this same walk looked the file up in.
+            folder = os.fstat(walked.chosen_fd)
             entry["folder"] = [str(folder.st_dev), str(folder.st_ino)]
-            entry["dir"] = chosen[3]
+            entry["dir"] = walked.chosen
             entry["mode"] = stat.S_IMODE(os.fstat(fd).st_mode)
-            if trusted:
+            if walked.trusted:
                 entry["ok"] = True
                 continue
             staged = True
@@ -286,10 +300,7 @@ def check(staging, paths, uid, top="/"):
         except OSError:
             entry["use"] = path
         finally:
-            os.close(fd)
-            os.close(parent)
-            os.close(chosen[0])
-            os.close(chosen[1])
+            walked.close()
     results = ""
     if staged and not staging_failed:
         results = os.path.join(staging, "out")
@@ -323,111 +334,148 @@ def names_for(name):
         yield "%s (%d)%s" % (stem, n, ext)
 
 
+class Made:
+    """Something placing created: `name` in its folder, with the inode it
+    had when created, and for a folder what was made inside it. Cleanup
+    removes only these, each only while its name still has that inode."""
+
+    def __init__(self, name, inode, children=None):
+        self.name, self.inode, self.children = name, inode, children
+
+
+class FolderReplaced(OSError):
+    """A folder just made was not the one opened: left alone."""
+
+
+def copy_all(src, out):
+    while True:
+        chunk = os.read(src, COPY_CHUNK)
+        if not chunk:
+            return
+        while chunk:
+            chunk = chunk[os.write(out, chunk):]
+
+
 def place_file(source, dest_fd, name, mode):
-    """Copies the result file `source` to a new `name` in `dest_fd`."""
+    """Copies the result file `source` to a new `name` in `dest_fd`.
+
+    The copy is written as a file with no name (O_TMPFILE) and given `name`
+    only once complete; the name is never taken over if it exists. So a
+    failed copy leaves nothing, and nothing is ever removed by name. Where
+    the filesystem can't do that, the file is created new (O_EXCL), and a
+    failed copy is emptied through its own handle and left, not removed:
+    in a shared folder, a name can be pointed at another file in between."""
     src = os.open(source, FILE_FLAGS)
     try:
         if not stat.S_ISREG(os.fstat(src).st_mode):
             raise OSError("not a regular file: %s" % source)
         os.set_blocking(src, True)
+        try:
+            out = os.open(".", os.O_TMPFILE | os.O_WRONLY | os.O_CLOEXEC, mode, dir_fd=dest_fd)
+        except OSError as error:
+            if error.errno not in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL):
+                raise
+            out = None
+        if out is not None:
+            try:
+                copy_all(src, out)
+                os.link("/proc/self/fd/%d" % out, name, dst_dir_fd=dest_fd, follow_symlinks=True)
+                return Made(name, os.fstat(out).st_ino)
+            finally:
+                os.close(out)
         out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dest_fd)
         try:
-            while True:
-                chunk = os.read(src, COPY_CHUNK)
-                if not chunk:
-                    break
-                while chunk:
-                    chunk = chunk[os.write(out, chunk):]
+            copy_all(src, out)
         except BaseException:
-            os.close(out)
-            os.unlink(name, dir_fd=dest_fd)
+            try:
+                os.ftruncate(out, 0)
+            except OSError:
+                pass
             raise
-        os.close(out)
+        finally:
+            os.close(out)
+        return None
     finally:
         os.close(src)
 
 
 def place_folder(source, dest_fd, name, mode, uid):
-    """Copies the result folder `source` to a new folder `name` in `dest_fd`.
-    If any part fails, the folder made here is removed again: no half
-    result is left beside the original."""
+    """Copies the result folder `source` to a new folder `name` in
+    `dest_fd`. Only a folder that is this user's and empty when opened is
+    written to: anything else at that name (another folder renamed over the
+    new one) is left alone. If any part fails, what was made is removed
+    again, so no half result is left beside the original."""
     os.mkdir(name, folder_mode(mode), dir_fd=dest_fd)
     try:
         sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dest_fd)
     except OSError:
-        remove_made(dest_fd, name, uid)
-        raise
+        raise FolderReplaced(name)
     try:
-        # The folder just made, still: not one put in its place by someone else.
-        if os.fstat(sub).st_uid != uid:
+        st = os.fstat(sub)
+        if st.st_uid != uid or os.listdir(sub):
             raise FolderReplaced(name)
-        for entry in sorted(os.listdir(source)):
-            place_entry(os.path.join(source, entry), sub, entry, mode, uid)
-    except FolderReplaced:
-        os.close(sub)
-        raise
-    except BaseException:
-        empty_made(sub, uid)
-        os.close(sub)
-        remove_made(dest_fd, name, uid)
-        raise
-    os.close(sub)
-
-
-class FolderReplaced(OSError):
-    """A folder just made was replaced by someone else's: left alone."""
-
-
-def empty_made(dir_fd, uid):
-    """Empties a folder this run made, through its open handle. Nobody else
-    can write to it (its bits never allow it), so what is in it is ours."""
-    for entry in os.listdir(dir_fd):
+        made = Made(name, st.st_ino, [])
         try:
-            st = os.lstat(entry, dir_fd=dir_fd)
-            if st.st_uid != uid:
-                continue
-            if stat.S_ISDIR(st.st_mode):
-                sub = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
-                try:
-                    empty_made(sub, uid)
-                finally:
-                    os.close(sub)
-                os.rmdir(entry, dir_fd=dir_fd)
-            else:
-                os.unlink(entry, dir_fd=dir_fd)
-        except OSError:
-            pass
+            for entry in sorted(os.listdir(source)):
+                child = place_entry(os.path.join(source, entry), sub, entry, mode, uid)
+                if child:
+                    made.children.append(child)
+        except BaseException:
+            for child in reversed(made.children):
+                remove_made(sub, child)
+            made.children = []
+            remove_made(dest_fd, made)
+            raise
+        return made
+    finally:
+        os.close(sub)
 
 
-def remove_made(dest_fd, name, uid):
-    """Removes the (emptied) folder `name` this run made in `dest_fd`."""
+def remove_made(dir_fd, made):
+    """Removes what `made` records from the open folder `dir_fd`: each entry
+    only while its name still has the inode it was created with."""
     try:
-        if os.lstat(name, dir_fd=dest_fd).st_uid == uid:
-            os.rmdir(name, dir_fd=dest_fd)
+        st = os.lstat(made.name, dir_fd=dir_fd)
+        if st.st_ino != made.inode:
+            return
+        if made.children is None:
+            os.unlink(made.name, dir_fd=dir_fd)
+            return
+        sub = os.open(made.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        try:
+            if os.fstat(sub).st_ino != made.inode:
+                return
+            for child in reversed(made.children):
+                remove_made(sub, child)
+        finally:
+            os.close(sub)
+        # Only if empty: anything not made here stays, and so does its folder.
+        os.rmdir(made.name, dir_fd=dir_fd)
     except OSError:
         pass
 
 
 def place_entry(source, dest_fd, name, mode, uid):
+    """Places one result; returns what it made, or None if nothing."""
     st = os.lstat(source)
     if stat.S_ISDIR(st.st_mode):
-        place_folder(source, dest_fd, name, mode, uid)
-    elif stat.S_ISREG(st.st_mode):
-        place_file(source, dest_fd, name, mode)
+        return place_folder(source, dest_fd, name, mode, uid)
+    if stat.S_ISREG(st.st_mode):
+        return place_file(source, dest_fd, name, mode)
     # Anything else a converter might leave (a link) is not carried over.
+    return None
 
 
 def place(results, folder, device, inode, mode, uid, top="/"):
     """Copies everything in `results` into `folder`, which must be the folder
-    (device, inode) the inputs were found in."""
+    (device, inode) the check found the chosen files in."""
     names = sorted(os.listdir(results)) if os.path.isdir(results) else []
     outcome = {"placed": {}, "failed": [], "folderChanged": False}
     try:
-        dest, parent, _, _ = walk(folder, uid, top, want_dir=True)
+        dest = walk(folder, uid, top, want_dir=True).fd
     except (Refused, OSError):
         dest = None
     if dest is not None:
-        os.close(parent)
         st = os.fstat(dest)
         if (st.st_dev, st.st_ino) != (device, inode):
             os.close(dest)

@@ -36,12 +36,15 @@ steps that show the problem.
   (`~/.cache/omafilee/staging/`, mode 700); the copy is what the converter
   reads, so a file swapped in afterwards never reaches it. Its results are
   written to that private folder too, then copied into the original's folder
-  by `check-files.py`. That folder is opened the same way and must still be
-  the one the check opened. Each result is created new: an existing
-  file or link with its name is never replaced or written through (the result
-  gets " (2)"). A result never gets more permissions than its input had,
-  and a result folder that can't be copied completely is removed rather than
-  left half done. Copied files are converted one folder at a time. Any one input refused
+  by `check-files.py`: the folder the file was chosen in, as recorded by the
+  same walk that opened the file. It is opened the same way again and must
+  still be that folder. Each result file is written without a name and
+  named only once complete; an existing file or link with its name is
+  never replaced or written through (the result gets " (2)"). A result
+  never gets more permissions than its input had. A result folder is
+  written only if it is still the new, empty folder just made; if it can't
+  be copied completely, only what this run made in it is removed (each
+  entry checked to be the one created), never anything else. Copied files are converted one folder at a time. Any one input refused
   stops the whole conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its
   catalogue is shown as plain text. The only links are the fixed websites of
