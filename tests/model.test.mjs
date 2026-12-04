@@ -5,7 +5,7 @@ import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
   'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'pickedPaths', 'checkedFiles', 'commonFormat', 'isLiteralPath',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'pickedPaths', 'checkedFiles', 'placeArgs', 'placedResult', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -121,23 +121,36 @@ test('toFiles keeps names exactly and drops what is not an absolute path', () =>
 test('checkedFiles is all or nothing, and copies stay in staging', () => {
   const list = files(['/shared/photo.png', '/shared/b.png'])
   const staging = '/home/u/.cache/omafilee/staging/1'
-  const answer = files => JSON.stringify({ staged: true, files })
+  const folder = ['2049', '18446744073709551557']
+  const answer = files => JSON.stringify({ staged: true, results: staging + '/out', files })
+  const entry = (path, use, ok, mode = 0o644) => ({ path, use, ok, folder, mode })
   const good = Model.checkedFiles(list, answer([
-    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true },
-    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging)
+    entry('/shared/photo.png', '/shared/photo.png', true),
+    entry('/shared/b.png', staging + '/1/b.png', true, 0o600)]), staging)
   assert.equal(good.ok, true)
   assert.equal(good.staged, true)
   assert.deepEqual(plain(good.files).map(f => f.use), ['/shared/photo.png', staging + '/1/b.png'])
+  assert.equal(good.results, staging + '/out')
+  // A 64-bit inode stays exact, and results get no more than every input allows.
+  assert.deepEqual(plain(good.folder), folder)
+  assert.equal(good.mode, 0o600)
   // One refused: nothing.
   assert.equal(Model.checkedFiles(list, answer([
-    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true },
-    { path: '/shared/b.png', use: '/shared/b.png', ok: false }]), staging).ok, false)
+    entry('/shared/photo.png', '/shared/photo.png', true),
+    entry('/shared/b.png', '/shared/b.png', false)]), staging).ok, false)
   // A "use" outside staging that isn't the file itself: nothing.
   assert.equal(Model.checkedFiles(list, answer([
-    { path: '/shared/photo.png', use: '/etc/passwd', ok: true },
-    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging).ok, false)
+    entry('/shared/photo.png', '/etc/passwd', true),
+    entry('/shared/b.png', staging + '/1/b.png', true)]), staging).ok, false)
+  // No folder identity, or results outside staging: nothing.
+  assert.equal(Model.checkedFiles(list, answer([
+    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true, mode: 0o644 },
+    entry('/shared/b.png', staging + '/1/b.png', true)]), staging).ok, false)
+  assert.equal(Model.checkedFiles(list, JSON.stringify({ staged: true, results: '/shared', files: [
+    entry('/shared/photo.png', '/shared/photo.png', true),
+    entry('/shared/b.png', staging + '/1/b.png', true)] }), staging).ok, false)
   // Missing, reordered or unreadable answers: nothing.
-  assert.equal(Model.checkedFiles(list, answer([{ path: '/shared/photo.png', use: '/shared/photo.png', ok: true }]), staging).ok, false)
+  assert.equal(Model.checkedFiles(list, answer([entry('/shared/photo.png', '/shared/photo.png', true)]), staging).ok, false)
   assert.equal(Model.checkedFiles(list, 'nope', staging).ok, false)
   // A copy that couldn't be made says so.
   const full = Model.checkedFiles(list, JSON.stringify({ staged: true, stagingFailed: true, files: [] }), staging)
@@ -147,27 +160,61 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
 
 test('checkedFiles allows copies only from one folder', () => {
   const staging = '/c/staging/1'
+  const answer = (staged, files) => JSON.stringify({ staged, results: staged ? staging + '/out' : '', files })
+  const entry = (path, use, folder) => ({ path, use, ok: true, folder, mode: 0o644 })
   const same = files(['/shared/a.png', '/shared/b.png'])
-  const ok = Model.checkedFiles(same, JSON.stringify({ staged: true, files: [
-    { path: '/shared/a.png', use: staging + '/0/a.png', ok: true },
-    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }] }), staging)
+  const ok = Model.checkedFiles(same, answer(true, [
+    entry('/shared/a.png', staging + '/0/a.png', ['1', '5']),
+    entry('/shared/b.png', staging + '/1/b.png', ['1', '5'])]), staging)
   assert.equal(ok.ok, true)
   const mixed = files(['/shared/a.png', '/home/u/b.png'])
-  const refused = Model.checkedFiles(mixed, JSON.stringify({ staged: true, files: [
-    { path: '/shared/a.png', use: staging + '/0/a.png', ok: true },
-    { path: '/home/u/b.png', use: '/home/u/b.png', ok: true }] }), staging)
+  const refused = Model.checkedFiles(mixed, answer(true, [
+    entry('/shared/a.png', staging + '/0/a.png', ['1', '5']),
+    entry('/home/u/b.png', '/home/u/b.png', ['1', '9'])]), staging)
   assert.equal(refused.ok, false)
   assert.equal(refused.error, 'error.oneFolder')
+  // The same name, but found in different folders (one reached by a link): refused too.
+  const linked = Model.checkedFiles(same, answer(true, [
+    entry('/shared/a.png', staging + '/0/a.png', ['1', '5']),
+    entry('/shared/b.png', staging + '/1/b.png', ['1', '6'])]), staging)
+  assert.equal(linked.error, 'error.oneFolder')
   // Nothing copied: several folders are fine, each result beside its file.
-  assert.equal(Model.checkedFiles(mixed, JSON.stringify({ staged: false, files: [
-    { path: '/shared/a.png', use: '/shared/a.png', ok: true },
-    { path: '/home/u/b.png', use: '/home/u/b.png', ok: true }] }), staging).ok, true)
+  assert.equal(Model.checkedFiles(mixed, answer(false, [
+    entry('/shared/a.png', '/shared/a.png', ['1', '5']),
+    entry('/home/u/b.png', '/home/u/b.png', ['1', '9'])]), staging).ok, true)
 })
 
-test('convertArgs converts copies into the originals folder', () => {
+test('convertArgs converts copies into the private results folder', () => {
   const list = [{ path: '/shared/b.png', use: '/c/staging/1/b.png', format: 'png' }]
-  assert.deepEqual([...Model.convertArgs(list, 'to-webp', '/shared')],
-    ['convert', '/c/staging/1/b.png', '--output', '/shared', '--preset', 'to-webp', '--json'])
+  assert.deepEqual([...Model.convertArgs(list, 'to-webp', '/c/staging/1/out')],
+    ['convert', '/c/staging/1/b.png', '--output', '/c/staging/1/out', '--preset', 'to-webp', '--json'])
+})
+
+test('placeArgs names the originals folder, its identity and the allowed mode', () => {
+  const checked = { results: '/c/s/out', files: [{ path: '/shared/b.png' }], folder: ['1', '5'], mode: 0o640 }
+  assert.deepEqual([...Model.placeArgs(checked)], ['--place', '/c/s/out', '/shared', '1', '5', String(0o640)])
+})
+
+test('placedResult reports placed paths, and fails what was not placed', () => {
+  const parsed = { ok: true, error: '', files: [
+    { source: '/c/s/0/a.png', state: 'done', outputs: ['/c/s/out/a.webp'], error: '', needs: [] },
+    { source: '/c/s/1/b.pdf', state: 'done', outputs: ['/c/s/out/b/p1.png', '/c/s/out/b/p2.png'], error: '', needs: [] },
+    { source: '/c/s/2/c.png', state: 'done', outputs: ['/c/s/out/c.webp'], error: '', needs: [] },
+    { source: '/c/s/3/d.png', state: 'failed', outputs: [], error: 'bad', needs: [] }] }
+  const place = JSON.stringify({ placed: { '/c/s/out/a.webp': '/shared/a (2).webp', '/c/s/out/b': '/shared/b' },
+    failed: ['/c/s/out/c.webp'], folderChanged: false })
+  const out = plain(Model.placedResult(parsed, place, '/c/s/out', 'not placed'))
+  assert.deepEqual(out.files.map(f => f.state), ['done', 'done', 'failed', 'failed'])
+  assert.deepEqual(out.files[0].outputs, ['/shared/a (2).webp'])
+  assert.deepEqual(out.files[1].outputs, ['/shared/b/p1.png', '/shared/b/p2.png'])
+  assert.equal(out.files[2].error, 'not placed')
+  assert.equal(out.files[3].error, 'bad')
+  // An unreadable answer places nothing.
+  assert.deepEqual(plain(Model.placedResult(parsed, '', '/c/s/out', 'x')).files.map(f => f.state),
+    ['failed', 'failed', 'failed', 'failed'])
+  // An output Filee reports outside the results folder isn't trusted either.
+  const outside = { ok: true, error: '', files: [{ source: 's', state: 'done', outputs: ['/shared/x.webp'], error: '', needs: [] }] }
+  assert.equal(Model.placedResult(outside, place, '/c/s/out', 'x').files[0].state, 'failed')
 })
 
 test('selectWheel follows Filee ProfileSelector', () => {

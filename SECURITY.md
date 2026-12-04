@@ -22,16 +22,26 @@ steps that show the problem.
 - **Files you drop.** Their paths are passed to the converter as arguments,
   never through a shell. Names containing `*` or `?` are refused, because
   Filee's command line would treat them as wildcards. Before converting,
-  `check-files.py` refuses anything that isn't a regular file. A file is
-  converted where it is only when no part of its path is a link and no other
-  user or group can change the folders leading to it (in a sticky folder such
-  as `/tmp`, the file must be yours);
-  otherwise it is opened, checked through that open handle, and copied into a
-  private folder (`~/.cache/omafilee/staging/`, mode 700). The copy is what
-  the converter reads, so a file or folder swapped in afterwards never
-  reaches it. Results are saved beside the original, so copied files are
-  converted one folder at a time. Any one input refused stops the whole
-  conversion.
+  `check-files.py` opens each path one part at a time from `/`, never
+  letting the system follow a link on its own. A link is followed only when
+  nobody but you or root could have made it (its folder is yours or root's
+  and no other user or group can write to it; in a sticky folder such as
+  `/tmp`, the link must be yours). A link in a folder others can write to is
+  refused, since whoever made it could point it at any file of yours. What is
+  opened must be a regular file, checked through the open handle; anything
+  else is refused, whatever its name.
+  A file is converted where it is only when it was reached without links and
+  no other user or group can change the folders leading to it. Otherwise it
+  is copied, from the handle that was checked, into a private folder
+  (`~/.cache/omafilee/staging/`, mode 700); the copy is what the converter
+  reads, so a file swapped in afterwards never reaches it. Its results are
+  written to that private folder too, then copied into the original's folder
+  by `check-files.py`. That folder is opened the same way and must still be
+  the one the file was found in. Each result is created new: an existing
+  file or link with its name is never replaced or written through (the result
+  gets " (2)"). A result never gets more permissions than its input had.
+  Copied files are converted one folder at a time. Any one input refused
+  stops the whole conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its
   catalogue is shown as plain text. The only links are the fixed websites of
   the optional tools.

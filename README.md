@@ -144,10 +144,12 @@ middle does.
   through `setsid`), `pick-files.py` with `python3` (the desktop's file
   chooser, as `omarchy-file-select` uses, answering with file URIs so every
   file name arrives intact), `check-files.py` with `python3` (checks that each
-  input is a file; one in a folder other users can write to is first copied
-  to a private folder in `~/.cache/omafilee/staging/`, the copy is converted
-  and the result saved next to the original, so nobody can swap the file
-  in between), `rm` (removes those copies afterwards),
+  input is a file, following only links nobody else could have made; one in
+  a folder other users can write to is first copied to a private folder in
+  `~/.cache/omafilee/staging/`, converted there, and the result copied next
+  to the original as a new file with no more permissions than the original,
+  so nobody can swap the file in between or redirect the result),
+  `rm` (removes those copies afterwards),
   `hyprctl eval` (the rules above), `hyprctl -j clients` and `hyprctl -j
   monitors` (to note where the dial was when it closes), and for set-up
   `curl`, `sha256sum`, `tar`, `stat`, `mkdir`, `mv`, `rm` and `find`, all

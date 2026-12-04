@@ -637,10 +637,14 @@ function commonFormat(files) {
 }
 
 // What check-files.py says about `files`: { ok, staged, stagingFailed,
-// error, files } where `error` is the key of why not, and each
-// file gains `use`, the path the converter gets (the file itself, or a
-// private copy of it). ok only when every file came back checked, in order,
-// with a `use` that is the file or lies inside `staging`: all or nothing.
+// error, files, results, folder, mode } where `error` is the key of why not,
+// and each file gains `use`, the path the converter gets (the file itself,
+// or a private copy of it). ok only when every file came back checked, in
+// order, with a `use` that is the file or lies inside `staging`: all or
+// nothing. With copies, `results` is where the converter writes (inside
+// `staging`), `folder` the [device, inode] of the one folder the originals
+// were found in, and `mode` the permission bits all of them allow: results
+// are placed there with no more than that.
 function checkedFiles(files, text, staging) {
   var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
   var data
@@ -649,18 +653,68 @@ function checkedFiles(files, text, staging) {
     return { ok: false, staged: false, stagingFailed: true, error: "error.staging", files: [] }
   if (!data || !Array.isArray(data.files) || data.files.length !== files.length) return bad
   var out = []
+  var mode = 438 // 0666
   for (var i = 0; i < files.length; i++) {
     var entry = data.files[i]
     if (!entry || entry.ok !== true || entry.path !== files[i].path || typeof entry.use !== "string") return bad
     if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
-    out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use })
+    if (!isFolderId(entry.folder) || typeof entry.mode !== "number" || entry.mode < 0) return bad
+    mode &= entry.mode
+    out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use, folder: entry.folder })
   }
-  // Copies are converted into one folder (the converter takes one): with
-  // originals in several, some results would land beside the wrong files.
   var staged = data.staged === true
-  if (staged && out.some(function(f) { return dirname(f.path) !== dirname(out[0].path) }))
+  if (!staged) return { ok: true, staged: false, stagingFailed: false, error: "", files: out, results: "", folder: null, mode: 0 }
+  if (typeof data.results !== "string" || data.results.indexOf(staging + "/") !== 0) return bad
+  // Results are converted into one folder, then placed in one: with
+  // originals in several, some would land beside the wrong files.
+  if (out.some(function(f) {
+    return dirname(f.path) !== dirname(out[0].path) || f.folder[0] !== out[0].folder[0] || f.folder[1] !== out[0].folder[1]
+  }))
     return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
-  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out }
+  return { ok: true, staged: true, stagingFailed: false, error: "", files: out,
+           results: data.results, folder: out[0].folder, mode: mode }
+}
+
+function isFolderId(folder) {
+  return Array.isArray(folder) && folder.length === 2
+    && folder.every(function(n) { return typeof n === "string" && /^[0-9]+$/.test(n) })
+}
+
+// The command that places a conversion's results (check-files.py --place).
+function placeArgs(checked) {
+  return ["--place", checked.results, dirname(checked.files[0].path),
+          checked.folder[0], checked.folder[1], String(checked.mode)]
+}
+
+// `parsed` (parseResult) after its results were placed: a file whose
+// results couldn't all be placed is failed, with `error` (and no outputs
+// are reported from the staging folder). `text` is check-files.py --place's
+// answer; unreadable, nothing counts as placed.
+function placedResult(parsed, text, results, error) {
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { data = null }
+  var placed = data && data.placed && typeof data.placed === "object" ? data.placed : ({})
+  var prefix = results + "/"
+  function placedPath(output) {
+    if (output.indexOf(prefix) !== 0) return null
+    var rest = output.slice(prefix.length)
+    var slash = rest.indexOf("/")
+    var top = prefix + (slash < 0 ? rest : rest.slice(0, slash))
+    var to = placed[top]
+    if (typeof to !== "string") return null
+    return slash < 0 ? to : to + rest.slice(slash)
+  }
+  return {
+    ok: parsed.ok,
+    error: parsed.error,
+    files: parsed.files.map(function(f) {
+      if (f.state !== "done") return f
+      var outputs = f.outputs.map(placedPath)
+      if (outputs.some(function(o) { return o === null }))
+        return { source: f.source, state: "failed", outputs: [], error: error, needs: [] }
+      return { source: f.source, state: f.state, outputs: outputs, error: f.error, needs: f.needs }
+    })
+  }
 }
 
 function isLiteralPath(path) {

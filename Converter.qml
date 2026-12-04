@@ -375,8 +375,9 @@ Item {
     root.cancelling = false
     root.busy = true
     // First make sure every one is a file the user chose, and stays it:
-    // check-files.py refuses folders, and copies a file that others could
-    // swap (it sits in a folder they can write to) into a private folder.
+    // check-files.py refuses folders and links others could have made, and
+    // copies a file that others could swap (it sits in a folder they can
+    // write to) into a private folder, from the very handle it checked.
     root.checking = usable
     root.staging = root.stagingRoot + "/" + Date.now()
     checkProc.command = ["python3", "-I", root.scriptPath("check-files.py"), root.staging]
@@ -389,6 +390,8 @@ Item {
   readonly property string stagingRoot: (Quickshell.env("XDG_CACHE_HOME") || (root.home + "/.cache")) + "/omafilee/staging"
   property string staging: ""
   property var usedFor: ({})
+  // With copies: check-files.py's answer, for placing the results.
+  property var placing: null
 
   function scriptPath(name) {
     return String(Qt.resolvedUrl(name)).replace(/^file:\/\//, "")
@@ -429,6 +432,7 @@ Item {
     }
     var files = checked.files
     if (!checked.staged) root.clearStaging()
+    root.placing = checked.staged ? checked : null
     var map = ({})
     files.forEach(function(f) { map[f.use] = f.path })
     root.usedFor = map
@@ -437,10 +441,11 @@ Item {
     // converter starts (FFmpeg, LibreOffice...) along with it. SIGINT is
     // Filee's clean cancel; the shell ignores it, and a child inherits that,
     // so it is turned back on for the converter.
-    // Copies are converted with results sent to the originals' folder
-    // (checkedFiles allows copies only when there is one).
+    // With copies, results are written to a private folder, then placed in
+    // the originals' folder by check-files.py (never by the converter, which
+    // would write through whatever someone else left there).
     convertProc.command = ["env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
-      .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? Model.dirname(files[0].path) : ""))
+      .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? checked.results : ""))
     convertProc.begin()
   }
 
@@ -501,6 +506,32 @@ Item {
   }
 
   function finishConvert(exitCode, stdoutText) {
+    if (root.placing && !root.cancelling && Model.parseResult(stdoutText).ok) {
+      // Results first go where the originals are; then the summary.
+      root.convertedText = stdoutText
+      root.convertedExit = exitCode
+      resultsProc.command = ["python3", "-I", root.scriptPath("check-files.py")].concat(Model.placeArgs(root.placing))
+      resultsProc.begin()
+      return
+    }
+    root.reportConvert(exitCode, stdoutText, "")
+  }
+
+  property string convertedText: ""
+  property int convertedExit: 0
+
+  // Placing is not stopped by a cancel: the conversion is over, and a
+  // result cut off halfway would be worse than one that is saved.
+  function resultsPlaced(placeText) {
+    root.cancelling = false
+    var text = root.convertedText
+    root.convertedText = ""
+    root.reportConvert(root.convertedExit, text, placeText)
+  }
+
+  function reportConvert(exitCode, stdoutText, placeText) {
+    var placing = root.placing
+    root.placing = null
     root.busy = false
     root.clearStaging()
     if (root.cancelling) {
@@ -514,6 +545,7 @@ Item {
         : exitCode === 0 ? strings.t("error.noResult") : strings.t("error.exit").arg(exitCode))
       return
     }
+    if (placing) parsed = Model.placedResult(parsed, placeText, placing.results, strings.t("error.place"))
     var summary = Model.summarize(parsed)
     // Copies report their own paths: name the originals the user chose.
     summary.failedSources = summary.failedSources.map(function(source) { return root.usedFor[source] || source })
@@ -815,6 +847,12 @@ Item {
     id: checkProc
     stdout: StdioCollector { id: checkOut; waitForEnd: true; onStreamFinished: checkProc.step() }
     onFinished: root.filesChecked(checkOut.text)
+  }
+
+  Job {
+    id: resultsProc
+    stdout: StdioCollector { id: resultsOut; waitForEnd: true; onStreamFinished: resultsProc.step() }
+    onFinished: root.resultsPlaced(resultsOut.text)
   }
 
   Job {
