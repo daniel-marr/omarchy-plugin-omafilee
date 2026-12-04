@@ -11,8 +11,10 @@ bash -n "$root/engine/build.sh"
 bash -n "$root/engine/smoke.sh"
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/engine/fetch-bundled.py"
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/pick-files.py"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/check-files.py"
 node --check "$root/scripts/dev-engine.mjs"
 node --test "$root"/tests/*.test.mjs
+out=$(python3 -I -B -m unittest discover -s "$root/tests" -p '*_test.py' 2>&1) || { printf '%s\n' "$out"; exit 1; }
 
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$root"

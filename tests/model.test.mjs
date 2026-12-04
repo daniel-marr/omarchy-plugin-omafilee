@@ -5,7 +5,7 @@ import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
   'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'pickedPaths', 'regularFiles', 'commonFormat', 'isLiteralPath',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'pickedPaths', 'checkedFiles', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -118,11 +118,33 @@ test('toFiles keeps names exactly and drops what is not an absolute path', () =>
   assert.deepEqual(plain(list).map(f => f.path), ['/a/ report.pdf '])
 })
 
-test('regularFiles keeps only what find listed as a file', () => {
-  const list = files(['/a/photo.png', '/a/folder.png', '/a/ gone.png'])
-  // find -print0 output: NUL after each regular file it found.
-  assert.deepEqual(plain(Model.regularFiles(list, '/a/photo.png\u0000')).map(f => f.path), ['/a/photo.png'])
-  assert.deepEqual(plain(Model.regularFiles(list, '')), [])
+test('checkedFiles is all or nothing, and copies stay in staging', () => {
+  const list = files(['/a/photo.png', '/shared/b.png'])
+  const staging = '/home/u/.cache/omafilee/staging/1'
+  const answer = files => JSON.stringify({ staged: true, files })
+  const good = Model.checkedFiles(list, answer([
+    { path: '/a/photo.png', use: '/a/photo.png', ok: true },
+    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging)
+  assert.equal(good.ok, true)
+  assert.equal(good.staged, true)
+  assert.deepEqual(plain(good.files).map(f => f.use), ['/a/photo.png', staging + '/1/b.png'])
+  // One refused: nothing.
+  assert.equal(Model.checkedFiles(list, answer([
+    { path: '/a/photo.png', use: '/a/photo.png', ok: true },
+    { path: '/shared/b.png', use: '/shared/b.png', ok: false }]), staging).ok, false)
+  // A "use" outside staging that isn't the file itself: nothing.
+  assert.equal(Model.checkedFiles(list, answer([
+    { path: '/a/photo.png', use: '/etc/passwd', ok: true },
+    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging).ok, false)
+  // Missing, reordered or unreadable answers: nothing.
+  assert.equal(Model.checkedFiles(list, answer([{ path: '/a/photo.png', use: '/a/photo.png', ok: true }]), staging).ok, false)
+  assert.equal(Model.checkedFiles(list, 'nope', staging).ok, false)
+})
+
+test('convertArgs converts copies into the originals folder', () => {
+  const list = [{ path: '/shared/b.png', use: '/c/staging/1/b.png', format: 'png' }]
+  assert.deepEqual([...Model.convertArgs(list, 'to-webp', '/shared')],
+    ['convert', '/c/staging/1/b.png', '--output', '/shared', '--preset', 'to-webp', '--json'])
 })
 
 test('selectWheel follows Filee ProfileSelector', () => {
