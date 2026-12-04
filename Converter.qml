@@ -374,22 +374,38 @@ Item {
     root.lastErrorLine = ""
     root.cancelling = false
     root.busy = true
-    // First make sure every one is a file: a folder named like one
-    // ("photos.png") would otherwise go to the converter whole.
+    // First make sure every one is a file the user chose, and stays it:
+    // check-files.py refuses folders, and copies a file that others could
+    // swap (it sits in a folder they can write to) into a private folder.
     root.checking = usable
-    checkProc.command = ["find", "-L"].concat(usable.map(function(f) { return f.path }))
-      .concat(["-maxdepth", "0", "-type", "f", "-print0"])
+    root.staging = root.stagingRoot + "/" + Date.now()
+    checkProc.command = ["python3", "-I", root.scriptPath("check-files.py"), root.staging]
+      .concat(usable.map(function(f) { return f.path }))
     checkProc.begin()
   }
 
   property var checking: []
+  // This run's private copies, if any; removed when it ends.
+  readonly property string stagingRoot: (Quickshell.env("XDG_CACHE_HOME") || (root.home + "/.cache")) + "/omafilee/staging"
+  property string staging: ""
+  property var usedFor: ({})
+
+  function scriptPath(name) {
+    return String(Qt.resolvedUrl(name)).replace(/^file:\/\//, "")
+  }
+
+  function clearStaging() {
+    if (root.staging.indexOf(root.stagingRoot + "/") === 0)
+      Quickshell.execDetached(["rm", "-rf", "--", root.staging])
+    root.staging = ""
+  }
   property bool cancelling: false
   property bool checkTimedOut: false
 
-  // The file check stats every input; on a stalled network mount it could
-  // hang, so it gets a limit.
+  // The file check stats every input and may copy some; on a stalled
+  // network mount it could hang, so it gets a limit.
   Timer {
-    interval: 15000
+    interval: 300000
     running: checkProc.running
     onTriggered: {
       root.checkTimedOut = true
@@ -400,24 +416,31 @@ Item {
   // All or nothing: a folder, or a file that can't be read, stops the whole
   // conversion with every file still loaded. Converting the rest would report
   // success for a merged PDF that silently lacks one of its inputs.
-  function filesChecked(listing) {
-    var files = Model.regularFiles(root.checking, listing)
-    var complete = files.length === root.checking.length
+  function filesChecked(text) {
+    var checked = Model.checkedFiles(root.checking, text, root.staging)
     root.checking = []
-    if (root.cancelling || !complete) {
+    if (root.cancelling || !checked.ok) {
       root.busy = false
+      root.clearStaging()
       if (root.cancelling) root.showCancelled()
-      else root.showError(strings.t(root.checkTimedOut ? "error.checkTimeout" : "error.notFiles"))
+      else root.showError(strings.t(root.checkTimedOut ? "error.checkTimeout" : checked.error))
       root.checkTimedOut = false
       return
     }
+    var files = checked.files
+    if (!checked.staged) root.clearStaging()
+    var map = ({})
+    files.forEach(function(f) { map[f.use] = f.path })
+    root.usedFor = map
     root.converting = files.length
     // In a session of its own, so cancelling can stop the helpers the
     // converter starts (FFmpeg, LibreOffice...) along with it. SIGINT is
     // Filee's clean cancel; the shell ignores it, and a child inherits that,
     // so it is turned back on for the converter.
+    // Copies are converted with results sent to the originals' folder
+    // (checkedFiles allows copies only when there is one).
     convertProc.command = ["env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
-      .concat(Model.convertArgs(files, root.activeSlice.id))
+      .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? Model.dirname(files[0].path) : ""))
     convertProc.begin()
   }
 
@@ -479,6 +502,7 @@ Item {
 
   function finishConvert(exitCode, stdoutText) {
     root.busy = false
+    root.clearStaging()
     if (root.cancelling) {
       root.cancelling = false
       root.showCancelled()
@@ -491,6 +515,9 @@ Item {
       return
     }
     var summary = Model.summarize(parsed)
+    // Copies report their own paths: name the originals the user chose.
+    summary.failedSources = summary.failedSources.map(function(source) { return root.usedFor[source] || source })
+    root.usedFor = ({})
     root.result = summary
     // Keep failed files loaded so another slice can be tried.
     root.files = root.files.filter(function(f) { return summary.failedSources.indexOf(f.path) >= 0 })
@@ -803,7 +830,7 @@ Item {
   // omarchy-file-select prints decoded paths a line each, which can't.)
   Job {
     id: pickProc
-    command: ["python3", "-I", String(Qt.resolvedUrl("pick-files.py")).replace(/^file:\/\//, ""), strings.t("picker.title")]
+    command: ["python3", "-I", root.scriptPath("pick-files.py"), strings.t("picker.title")]
     stdout: StdioCollector { id: pickOut; waitForEnd: true; onStreamFinished: pickProc.step() }
     onFinished: function(exitCode) {
       if (exitCode !== 0) return
@@ -1011,6 +1038,8 @@ Item {
 
   Component.onCompleted: {
     Quickshell.execDetached(["mkdir", "-p", "--", root.settingsDir])
+    // Private copies left by a shell that stopped mid-conversion.
+    Quickshell.execDetached(["rm", "-rf", "--", root.stagingRoot])
     installHyprRules()
   }
 

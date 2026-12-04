@@ -636,21 +636,48 @@ function commonFormat(files) {
   return files.every(function(f) { return f.format === first }) ? first : ""
 }
 
-// The files `find -L <paths> -maxdepth 0 -type f -print0` listed: regular
-// files (or links to them), never folders, however a folder is named.
-function regularFiles(files, listing) {
-  var found = ({})
-  String(listing || "").split("\u0000").forEach(function(path) { if (path !== "") found[path] = true })
-  return files.filter(function(f) { return found[f.path] === true })
+// What check-files.py says about `files`: { ok, staged, stagingFailed,
+// error, files } where `error` is the key of why not, and each
+// file gains `use`, the path the converter gets (the file itself, or a
+// private copy of it). ok only when every file came back checked, in order,
+// with a `use` that is the file or lies inside `staging`: all or nothing.
+function checkedFiles(files, text, staging) {
+  var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { return bad }
+  if (data && data.stagingFailed === true)
+    return { ok: false, staged: false, stagingFailed: true, error: "error.staging", files: [] }
+  if (!data || !Array.isArray(data.files) || data.files.length !== files.length) return bad
+  var out = []
+  for (var i = 0; i < files.length; i++) {
+    var entry = data.files[i]
+    if (!entry || entry.ok !== true || entry.path !== files[i].path || typeof entry.use !== "string") return bad
+    if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
+    out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use })
+  }
+  // Copies are converted into one folder (the converter takes one): with
+  // originals in several, some results would land beside the wrong files.
+  var staged = data.staged === true
+  if (staged && out.some(function(f) { return dirname(f.path) !== dirname(out[0].path) }))
+    return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
+  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out }
 }
 
 function isLiteralPath(path) {
   return !/[*?]/.test(String(path || ""))
 }
 
-function convertArgs(files, presetId) {
+// `filee-cli convert` for these files: each given by `use` when it has one
+// (a checked path or a private copy), else its path. `outputFolder`, when
+// set, is where results go instead of next to the paths given: the folder of
+// the originals, when copies are converted.
+function convertArgs(files, presetId, outputFolder) {
   var args = ["convert"]
-  files.forEach(function(f) { if (f.format !== "" && isLiteralPath(f.path)) args.push(f.path) })
+  files.forEach(function(f) {
+    var path = f.use || f.path
+    if (f.format !== "" && isLiteralPath(path)) args.push(path)
+  })
+  if (outputFolder) args.push("--output", outputFolder)
   args.push("--preset", presetId, "--json")
   return args
 }
