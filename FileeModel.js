@@ -636,14 +636,17 @@ function commonFormat(files) {
   return files.every(function(f) { return f.format === first }) ? first : ""
 }
 
-// What check-files.py says about `files`: { ok, staged, files } where each
+// What check-files.py says about `files`: { ok, staged, stagingFailed,
+// error, files } where `error` is the key of why not, and each
 // file gains `use`, the path the converter gets (the file itself, or a
 // private copy of it). ok only when every file came back checked, in order,
 // with a `use` that is the file or lies inside `staging`: all or nothing.
 function checkedFiles(files, text, staging) {
-  var bad = { ok: false, staged: false, files: [] }
+  var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
   var data
   try { data = JSON.parse(String(text || "")) } catch (e) { return bad }
+  if (data && data.stagingFailed === true)
+    return { ok: false, staged: false, stagingFailed: true, error: "error.staging", files: [] }
   if (!data || !Array.isArray(data.files) || data.files.length !== files.length) return bad
   var out = []
   for (var i = 0; i < files.length; i++) {
@@ -652,7 +655,12 @@ function checkedFiles(files, text, staging) {
     if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
     out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use })
   }
-  return { ok: true, staged: data.staged === true, files: out }
+  // Copies are converted into one folder (the converter takes one): with
+  // originals in several, some results would land beside the wrong files.
+  var staged = data.staged === true
+  if (staged && out.some(function(f) { return dirname(f.path) !== dirname(out[0].path) }))
+    return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
+  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out }
 }
 
 function isLiteralPath(path) {

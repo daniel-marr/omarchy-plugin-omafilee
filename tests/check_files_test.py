@@ -33,24 +33,10 @@ class CheckFilesTest(unittest.TestCase):
             f.write(data)
         return path
 
-    def trusted(self, path):
-        # The temporary folder's own ancestors are outside the test's control;
-        # check only from the private folder down.
-        relative = os.path.relpath(path, self.tmp)
-        directory = self.tmp
-        for part in relative.split("/"):
-            if not check_files.only_trusted_can_change(directory, part, self.uid):
-                return False
-            directory = os.path.join(directory, part)
-        return True
-
     def run_check(self, paths):
-        original = check_files.stays_put
-        check_files.stays_put = lambda path, uid: self.trusted(os.path.abspath(path)) and self.trusted(os.path.realpath(path))
-        try:
-            return check_files.check(self.staging, paths, self.uid)
-        finally:
-            check_files.stays_put = original
+        # The temporary folder's own ancestors are outside the test's control;
+        # paths are checked from the private folder down.
+        return check_files.check(self.staging, paths, self.uid, top=self.tmp)
 
     def test_file_in_private_folder_is_used_where_it_is(self):
         photo = self.write(os.path.join(self.tmp, "photo.png"))
@@ -101,9 +87,59 @@ class CheckFilesTest(unittest.TestCase):
         self.assertTrue(entry["ok"])
         self.assertNotEqual(entry["use"], link)
 
+    def test_link_inside_private_folder_is_copied(self):
+        # A link's target could lead anywhere, through further links: copied.
+        target = self.write(os.path.join(self.tmp, "photo.png"))
+        link = os.path.join(self.tmp, "link.png")
+        os.symlink(target, link)
+        entry = self.run_check([link])["files"][0]
+        self.assertTrue(entry["ok"])
+        self.assertTrue(entry["use"].startswith(self.staging + "/"))
+
+    def test_link_chain_through_shared_folder_is_copied(self):
+        # chosen.png -> shared/hop -> photo.png: both ends private, the middle not.
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        photo = self.write(os.path.join(self.tmp, "photo.png"))
+        os.symlink(photo, os.path.join(shared, "hop"))
+        chosen = os.path.join(self.tmp, "chosen.png")
+        os.symlink(os.path.join(shared, "hop"), chosen)
+        entry = self.run_check([chosen])["files"][0]
+        self.assertTrue(entry["ok"])
+        self.assertNotEqual(entry["use"], chosen)
+
+    def test_group_writable_folder_is_copied(self):
+        group = os.path.join(self.tmp, "group")
+        os.mkdir(group)
+        os.chmod(group, 0o770)
+        photo = self.write(os.path.join(group, "photo.png"))
+        self.assertNotEqual(self.run_check([photo])["files"][0]["use"], photo)
+
+    def test_dot_dot_in_path_is_copied_not_trusted(self):
+        sub = os.path.join(self.tmp, "sub")
+        os.mkdir(sub)
+        photo = self.write(os.path.join(self.tmp, "photo.png"))
+        entry = self.run_check([os.path.join(sub, "..", "photo.png")])["files"][0]
+        self.assertTrue(entry["ok"])
+        self.assertTrue(entry["use"].startswith(self.staging + "/"))
+
+    def test_copy_that_cannot_be_written_is_a_staging_failure(self):
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        photo = self.write(os.path.join(shared, "photo.png"))
+        blocked = os.path.join(self.tmp, "blocked")
+        os.mkdir(blocked, 0o500)
+        self.staging = os.path.join(blocked, "staging")
+        result = self.run_check([photo])
+        self.assertFalse(result["files"][0]["ok"])
+        self.assertTrue(result["stagingFailed"])
+
     def test_missing_and_relative_paths_are_refused(self):
         result = self.run_check([os.path.join(self.tmp, "gone.png"), "relative.png"])
         self.assertEqual([f["ok"] for f in result["files"]], [False, False])
+        self.assertFalse(result["stagingFailed"])
 
     def test_stage_refuses_what_is_not_a_regular_file_when_opened(self):
         # Checked through the open handle: a folder swapped in is never copied.

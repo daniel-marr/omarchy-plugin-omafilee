@@ -67,5 +67,7 @@
   "center.cancelled": "Cancelled",
   "error.notFiles": "Only files that can be read can be converted",
   "error.checkTimeout": "The files didn't answer in time",
-  "error.picker": "The chooser's answer couldn't be read"
+  "error.picker": "The chooser's answer couldn't be read",
+  "error.staging": "Couldn't make a private copy to convert. Is the disk full?",
+  "error.oneFolder": "Files from a shared folder convert one folder at a time"
 }

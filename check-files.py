@@ -8,11 +8,11 @@ For each path:
 
 - It must be a regular file (or a link to one). A folder, or anything else,
   is refused, whatever its name.
-- If no other user can change the way to it (every folder on the path, and on
-  the path a link points into, is owned by this user or root, is not writable
-  by anyone else, and in a sticky folder such as /tmp the entry is this
-  user's), it is converted where it is: nobody else can swap it between this
-  check and the conversion.
+- If no other user can change the way to it (no part of the path is a link,
+  every folder on it is owned by this user or root and writable by nobody
+  else, and in a sticky folder such as /tmp the entry is this user's), it is
+  converted where it is: nobody else can swap it between this check and the
+  conversion.
 - Otherwise it is opened, checked to be a regular file through that open
   handle, and copied into a private staging folder; the copy is what gets
   converted. A file swapped after that can't reach the converter.
@@ -20,37 +20,21 @@ For each path:
 Prints one JSON document:
 
     {"files": [{"path": <as given>, "use": <path to convert>, "ok": bool}],
-     "staged": bool}
+     "staged": bool, "stagingFailed": bool}
+
+"stagingFailed" is true when a file was fine but the private copy couldn't be
+made (a full or unwritable cache), so the dial can say so.
 
 Exit codes: 0 checked (see "ok"), 2 wrong arguments. Started by
 Converter.qml with python3 -I. Standard library only.
 """
 
-import grp
 import json
 import os
-import shutil
 import stat
 import sys
 
 COPY_CHUNK = 1 << 20
-
-
-def is_private_group(gid, uid):
-    """The user's own group, with nobody else in it (as useradd makes on Arch)."""
-    try:
-        group = grp.getgrgid(gid)
-    except KeyError:
-        return False
-    return gid == os.getgid() and not [member for member in group.gr_mem if member != user_name(uid)]
-
-
-def user_name(uid):
-    try:
-        import pwd
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return ""
 
 
 def only_trusted_can_change(directory, entry, uid):
@@ -59,9 +43,9 @@ def only_trusted_can_change(directory, entry, uid):
     if st.st_uid not in (uid, 0):
         return False
     mode = st.st_mode
-    others_write = bool(mode & stat.S_IWOTH)
-    group_write = bool(mode & stat.S_IWGRP) and not is_private_group(st.st_gid, uid)
-    if not (others_write or group_write):
+    # Group write counts as shared: a group's members can't all be listed
+    # reliably (some belong through their primary group only).
+    if not mode & (stat.S_IWOTH | stat.S_IWGRP):
         return True
     # A sticky folder (/tmp): others can add entries but not replace someone else's.
     if mode & stat.S_ISVTX:
@@ -72,67 +56,92 @@ def only_trusted_can_change(directory, entry, uid):
     return False
 
 
-def chain_is_trusted(path, uid):
-    """Every folder from / down to `path`'s own entry can only be changed by this user or root."""
-    parts = [part for part in path.split("/") if part]
-    directory = "/"
+def stays_put(path, uid, top="/"):
+    """Nobody but this user or root can change what `path` names: no part of
+    it is a link (a link's target could lie anywhere, through further links),
+    and every folder from / down can only be changed by this user or root.
+    (`top` is where the walk starts, for the tests.)"""
+    if not path.startswith(top.rstrip("/") + "/"):
+        return False
+    parts = [part for part in path[len(top.rstrip("/")):].split("/") if part]
+    if any(part in (".", "..") for part in parts):
+        return False
+    directory = top
     for part in parts:
         if not only_trusted_can_change(directory, part, uid):
             return False
         directory = os.path.join(directory, part)
+        if stat.S_ISLNK(os.lstat(directory).st_mode):
+            return False
     return True
 
 
-def stays_put(path, uid):
-    """Nobody but this user or root can change what `path` names."""
-    absolute = os.path.abspath(path)
-    real = os.path.realpath(absolute)
-    return chain_is_trusted(absolute, uid) and chain_is_trusted(real, uid)
+class StagingError(Exception):
+    """The input was fine; the private copy couldn't be written."""
+
+
+def copy_into(fd, target):
+    out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(out, "wb") as copy:
+        while True:
+            try:
+                chunk = os.read(fd, COPY_CHUNK)
+            except OSError:
+                os.unlink(target)
+                raise
+            if not chunk:
+                return
+            try:
+                copy.write(chunk)
+            except OSError as error:
+                os.unlink(target)
+                raise StagingError(error)
 
 
 def stage(path, staging, index):
-    """Copies the regular file `path` names, through one open handle, into `staging`."""
+    """Copies the regular file `path` names, through one open handle, into
+    `staging`. None if it isn't one; StagingError if the copy can't be made."""
     fd = os.open(path, os.O_RDONLY | os.O_NOCTTY)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        folder = os.path.join(staging, str(index))
-        os.mkdir(folder, 0o700)
-        target = os.path.join(folder, os.path.basename(path))
-        out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
-            with os.fdopen(fd, "rb", closefd=False) as source, os.fdopen(out, "wb") as copy:
-                shutil.copyfileobj(source, copy, COPY_CHUNK)
-        except BaseException:
-            os.unlink(target)
-            raise
+            if not os.path.isdir(staging):
+                os.makedirs(staging, 0o700)
+            folder = os.path.join(staging, str(index))
+            os.mkdir(folder, 0o700)
+            target = os.path.join(folder, os.path.basename(path))
+        except OSError as error:
+            raise StagingError(error)
+        copy_into(fd, target)
         return target
     finally:
         os.close(fd)
 
 
-def check(staging, paths, uid):
+def check(staging, paths, uid, top="/"):
     files = []
     staged = False
+    staging_failed = False
     for index, path in enumerate(paths):
         entry = {"path": path, "use": path, "ok": False}
         files.append(entry)
         try:
             if not path.startswith("/") or not stat.S_ISREG(os.stat(path).st_mode):
                 continue
-            if stays_put(path, uid):
+            if stays_put(path, uid, top):
                 entry["ok"] = True
                 continue
-            if not staged:
-                os.makedirs(staging, 0o700, exist_ok=False)
-                staged = True
+            staged = True
             copy = stage(path, staging, index)
             if copy:
                 entry["use"] = copy
                 entry["ok"] = True
+        except StagingError:
+            staging_failed = True
         except OSError:
             continue
-    return {"files": files, "staged": staged}
+    return {"files": files, "staged": staged, "stagingFailed": staging_failed}
 
 
 def main():

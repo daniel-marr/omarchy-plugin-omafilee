@@ -23,12 +23,15 @@ steps that show the problem.
   never through a shell. Names containing `*` or `?` are refused, because
   Filee's command line would treat them as wildcards. Before converting,
   `check-files.py` refuses anything that isn't a regular file. A file is
-  converted where it is only when no other user can change the folders
-  leading to it (or, in a sticky folder such as `/tmp`, the file is yours);
+  converted where it is only when no part of its path is a link and no other
+  user or group can change the folders leading to it (in a sticky folder such
+  as `/tmp`, the file must be yours);
   otherwise it is opened, checked through that open handle, and copied into a
   private folder (`~/.cache/omafilee/staging/`, mode 700). The copy is what
   the converter reads, so a file or folder swapped in afterwards never
-  reaches it. Any one input refused stops the whole conversion.
+  reaches it. Results are saved beside the original, so copied files are
+  converted one folder at a time. Any one input refused stops the whole
+  conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its
   catalogue is shown as plain text. The only links are the fixed websites of
   the optional tools.

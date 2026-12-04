@@ -423,7 +423,7 @@ Item {
       root.busy = false
       root.clearStaging()
       if (root.cancelling) root.showCancelled()
-      else root.showError(strings.t(root.checkTimedOut ? "error.checkTimeout" : "error.notFiles"))
+      else root.showError(strings.t(root.checkTimedOut ? "error.checkTimeout" : checked.error))
       root.checkTimedOut = false
       return
     }
@@ -437,8 +437,8 @@ Item {
     // converter starts (FFmpeg, LibreOffice...) along with it. SIGINT is
     // Filee's clean cancel; the shell ignores it, and a child inherits that,
     // so it is turned back on for the converter.
-    // Copies are converted with results sent to the originals' folder (the
-    // first one's, when they come from several).
+    // Copies are converted with results sent to the originals' folder
+    // (checkedFiles allows copies only when there is one).
     convertProc.command = ["env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
       .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? Model.dirname(files[0].path) : ""))
     convertProc.begin()
