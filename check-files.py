@@ -81,21 +81,35 @@ class StagingError(Exception):
 
 
 def copy_into(fd, target):
-    out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(out, "wb") as copy:
+    """Copies from `fd` to a new `target`. Reading fails with OSError (the
+    input); creating, writing or closing the copy with StagingError."""
+    try:
+        out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError as error:
+        raise StagingError(error)
+    try:
         while True:
-            try:
-                chunk = os.read(fd, COPY_CHUNK)
-            except OSError:
-                os.unlink(target)
-                raise
+            chunk = os.read(fd, COPY_CHUNK)
             if not chunk:
-                return
+                break
             try:
-                copy.write(chunk)
+                while chunk:
+                    chunk = chunk[os.write(out, chunk):]
             except OSError as error:
-                os.unlink(target)
                 raise StagingError(error)
+        try:
+            os.fsync(out)
+        except OSError as error:
+            raise StagingError(error)
+    except BaseException:
+        os.close(out)
+        os.unlink(target)
+        raise
+    try:
+        os.close(out)
+    except OSError as error:
+        os.unlink(target)
+        raise StagingError(error)
 
 
 def stage(path, staging, index):

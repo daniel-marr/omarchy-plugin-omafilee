@@ -136,6 +136,18 @@ class CheckFilesTest(unittest.TestCase):
         self.assertFalse(result["files"][0]["ok"])
         self.assertTrue(result["stagingFailed"])
 
+    def test_copy_that_cannot_be_created_is_a_staging_failure(self):
+        # Creating the copy itself fails (here: it already exists).
+        source = self.write(os.path.join(self.tmp, "photo.png"))
+        os.makedirs(os.path.join(self.staging, "0"))
+        self.write(os.path.join(self.staging, "0", "taken.png"))
+        fd = os.open(source, os.O_RDONLY)
+        try:
+            with self.assertRaises(check_files.StagingError):
+                check_files.copy_into(fd, os.path.join(self.staging, "0", "taken.png"))
+        finally:
+            os.close(fd)
+
     def test_missing_and_relative_paths_are_refused(self):
         result = self.run_check([os.path.join(self.tmp, "gone.png"), "relative.png"])
         self.assertEqual([f["ok"] for f in result["files"]], [False, False])
