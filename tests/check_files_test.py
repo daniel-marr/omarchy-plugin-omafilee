@@ -42,6 +42,7 @@ class CheckFilesTest(unittest.TestCase):
         photo = self.write(os.path.join(self.tmp, "photo.png"))
         result = self.run_check([photo])
         self.assertEqual(result["files"], [{"path": photo, "use": photo, "ok": True}])
+        self.assertRegex(result["umask"], "^0[0-7]{3}$")
         self.assertFalse(result["staged"])
         self.assertFalse(os.path.exists(self.staging))
 
@@ -96,8 +97,8 @@ class CheckFilesTest(unittest.TestCase):
         self.assertTrue(entry["ok"])
         self.assertTrue(entry["use"].startswith(self.staging + "/"))
 
-    def test_link_chain_through_shared_folder_is_copied(self):
-        # chosen.png -> shared/hop -> photo.png: both ends private, the middle not.
+    def test_link_chain_through_shared_folder_is_refused(self):
+        # chosen.png -> shared/hop -> photo.png: the middle link could be anyone's.
         shared = os.path.join(self.tmp, "shared")
         os.mkdir(shared)
         os.chmod(shared, 0o777)
@@ -105,9 +106,72 @@ class CheckFilesTest(unittest.TestCase):
         os.symlink(photo, os.path.join(shared, "hop"))
         chosen = os.path.join(self.tmp, "chosen.png")
         os.symlink(os.path.join(shared, "hop"), chosen)
-        entry = self.run_check([chosen])["files"][0]
+        self.assertFalse(self.run_check([chosen])["files"][0]["ok"])
+
+    def test_link_in_shared_folder_to_a_private_file_is_refused(self):
+        # The review's case: someone who can write to the folder replaces the
+        # picked file with a link to a file only this user can read.
+        secret = self.write(os.path.join(self.tmp, "secret.txt"), b"private")
+        os.chmod(secret, 0o600)
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        picked = os.path.join(shared, "photo.png")
+        os.symlink(secret, picked)
+        result = self.run_check([picked])
+        self.assertFalse(result["files"][0]["ok"])
+        self.assertFalse(os.path.exists(self.staging))
+
+    def test_linked_folder_in_shared_folder_is_refused(self):
+        private = os.path.join(self.tmp, "private")
+        os.mkdir(private)
+        self.write(os.path.join(private, "photo.png"))
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        os.symlink(private, os.path.join(shared, "photos"))
+        self.assertFalse(self.run_check([os.path.join(shared, "photos", "photo.png")])["files"][0]["ok"])
+
+    def test_own_linked_folder_still_works(self):
+        # ~/Pictures -> elsewhere/pictures, a link nobody else could make.
+        real = os.path.join(self.tmp, "elsewhere", "pictures")
+        os.makedirs(real)
+        self.write(os.path.join(real, "photo.png"), b"mine")
+        os.symlink("elsewhere/pictures", os.path.join(self.tmp, "Pictures"))
+        entry = self.run_check([os.path.join(self.tmp, "Pictures", "photo.png")])["files"][0]
         self.assertTrue(entry["ok"])
-        self.assertNotEqual(entry["use"], chosen)
+        with open(entry["use"], "rb") as f:
+            self.assertEqual(f.read(), b"mine")
+
+    def test_link_that_appears_after_resolving_is_not_followed(self):
+        # open_file never follows a link, whatever resolve saw before.
+        secret = self.write(os.path.join(self.tmp, "secret.txt"), b"private")
+        link = os.path.join(self.tmp, "photo.png")
+        os.symlink(secret, link)
+        with self.assertRaises(OSError):
+            check_files.open_file(link, self.tmp)
+
+    def test_pipe_is_refused_without_waiting(self):
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        pipe = os.path.join(shared, "photo.png")
+        os.mkfifo(pipe)
+        self.assertFalse(self.run_check([pipe])["files"][0]["ok"])
+
+    def test_result_is_never_more_readable_than_the_input(self):
+        private = self.write(os.path.join(self.tmp, "private.png"))
+        os.chmod(private, 0o600)
+        public = self.write(os.path.join(self.tmp, "public.png"))
+        os.chmod(public, 0o644)
+        ours = os.umask(0o022)
+        try:
+            self.assertEqual(self.run_check([public])["umask"], "0022")
+            self.assertEqual(self.run_check([public, private])["umask"], "0077")
+            os.chmod(private, 0o640)
+            self.assertEqual(self.run_check([private])["umask"], "0027")
+        finally:
+            os.umask(ours)
 
     def test_group_writable_folder_is_copied(self):
         group = os.path.join(self.tmp, "group")
@@ -116,13 +180,12 @@ class CheckFilesTest(unittest.TestCase):
         photo = self.write(os.path.join(group, "photo.png"))
         self.assertNotEqual(self.run_check([photo])["files"][0]["use"], photo)
 
-    def test_dot_dot_in_path_is_copied_not_trusted(self):
+    def test_dot_dot_in_path_is_refused(self):
+        # The chooser never gives one; what it would mean depends on links.
         sub = os.path.join(self.tmp, "sub")
         os.mkdir(sub)
-        photo = self.write(os.path.join(self.tmp, "photo.png"))
-        entry = self.run_check([os.path.join(sub, "..", "photo.png")])["files"][0]
-        self.assertTrue(entry["ok"])
-        self.assertTrue(entry["use"].startswith(self.staging + "/"))
+        self.write(os.path.join(self.tmp, "photo.png"))
+        self.assertFalse(self.run_check([os.path.join(sub, "..", "photo.png")])["files"][0]["ok"])
 
     def test_copy_that_cannot_be_written_is_a_staging_failure(self):
         shared = os.path.join(self.tmp, "shared")
@@ -153,13 +216,22 @@ class CheckFilesTest(unittest.TestCase):
         self.assertEqual([f["ok"] for f in result["files"]], [False, False])
         self.assertFalse(result["stagingFailed"])
 
-    def test_stage_refuses_what_is_not_a_regular_file_when_opened(self):
-        # Checked through the open handle: a folder swapped in is never copied.
-        folder = os.path.join(self.tmp, "folder.png")
-        os.mkdir(folder)
-        os.makedirs(self.staging, 0o700)
-        self.assertIsNone(check_files.stage(folder, self.staging, 0))
-        self.assertEqual(os.listdir(self.staging), [])
+    def test_copy_comes_from_the_checked_handle(self):
+        # Swapping the name after the file is opened changes nothing.
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o777)
+        photo = self.write(os.path.join(shared, "photo.png"), b"checked")
+        fd = check_files.open_file(photo, self.tmp)
+        try:
+            os.rename(photo, os.path.join(shared, "old.png"))
+            self.write(photo, b"swapped in")
+            copy = check_files.stage(fd, "photo.png", self.staging, 0)
+        finally:
+            os.close(fd)
+        with open(copy, "rb") as f:
+            self.assertEqual(f.read(), b"checked")
+
 
 if __name__ == "__main__":
     unittest.main()

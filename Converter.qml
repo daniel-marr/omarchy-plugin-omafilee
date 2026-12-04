@@ -439,7 +439,10 @@ Item {
     // so it is turned back on for the converter.
     // Copies are converted with results sent to the originals' folder
     // (checkedFiles allows copies only when there is one).
-    convertProc.command = ["env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
+    // With check-files.py's umask: a result is never more readable than the
+    // file it came from.
+    convertProc.command = ["sh", "-c", 'umask "$1" && shift && exec "$@"', "omafilee-convert", checked.umask,
+                           "env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
       .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? Model.dirname(files[0].path) : ""))
     convertProc.begin()
   }

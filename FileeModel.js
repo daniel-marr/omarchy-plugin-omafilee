@@ -641,6 +641,8 @@ function commonFormat(files) {
 // file gains `use`, the path the converter gets (the file itself, or a
 // private copy of it). ok only when every file came back checked, in order,
 // with a `use` that is the file or lies inside `staging`: all or nothing.
+// `umask` is what the converter must run with, so a result is never more
+// readable than its input.
 function checkedFiles(files, text, staging) {
   var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
   var data
@@ -648,6 +650,7 @@ function checkedFiles(files, text, staging) {
   if (data && data.stagingFailed === true)
     return { ok: false, staged: false, stagingFailed: true, error: "error.staging", files: [] }
   if (!data || !Array.isArray(data.files) || data.files.length !== files.length) return bad
+  if (typeof data.umask !== "string" || !/^0[0-7]{3}$/.test(data.umask)) return bad
   var out = []
   for (var i = 0; i < files.length; i++) {
     var entry = data.files[i]
@@ -660,7 +663,7 @@ function checkedFiles(files, text, staging) {
   var staged = data.staged === true
   if (staged && out.some(function(f) { return dirname(f.path) !== dirname(out[0].path) }))
     return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
-  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out }
+  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out, umask: data.umask }
 }
 
 function isLiteralPath(path) {

@@ -121,7 +121,7 @@ test('toFiles keeps names exactly and drops what is not an absolute path', () =>
 test('checkedFiles is all or nothing, and copies stay in staging', () => {
   const list = files(['/shared/photo.png', '/shared/b.png'])
   const staging = '/home/u/.cache/omafilee/staging/1'
-  const answer = files => JSON.stringify({ staged: true, files })
+  const answer = files => JSON.stringify({ staged: true, umask: '0022', files })
   const good = Model.checkedFiles(list, answer([
     { path: '/shared/photo.png', use: '/shared/photo.png', ok: true },
     { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging)
@@ -136,6 +136,11 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
   assert.equal(Model.checkedFiles(list, answer([
     { path: '/shared/photo.png', use: '/etc/passwd', ok: true },
     { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }]), staging).ok, false)
+  assert.equal(good.umask, '0022')
+  // No umask, or one that isn't four octal digits: nothing.
+  assert.equal(Model.checkedFiles(list, JSON.stringify({ staged: true, umask: '22; rm', files: [
+    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true },
+    { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }] }), staging).ok, false)
   // Missing, reordered or unreadable answers: nothing.
   assert.equal(Model.checkedFiles(list, answer([{ path: '/shared/photo.png', use: '/shared/photo.png', ok: true }]), staging).ok, false)
   assert.equal(Model.checkedFiles(list, 'nope', staging).ok, false)
@@ -148,18 +153,18 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
 test('checkedFiles allows copies only from one folder', () => {
   const staging = '/c/staging/1'
   const same = files(['/shared/a.png', '/shared/b.png'])
-  const ok = Model.checkedFiles(same, JSON.stringify({ staged: true, files: [
+  const ok = Model.checkedFiles(same, JSON.stringify({ staged: true, umask: '0022', files: [
     { path: '/shared/a.png', use: staging + '/0/a.png', ok: true },
     { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }] }), staging)
   assert.equal(ok.ok, true)
   const mixed = files(['/shared/a.png', '/home/u/b.png'])
-  const refused = Model.checkedFiles(mixed, JSON.stringify({ staged: true, files: [
+  const refused = Model.checkedFiles(mixed, JSON.stringify({ staged: true, umask: '0022', files: [
     { path: '/shared/a.png', use: staging + '/0/a.png', ok: true },
     { path: '/home/u/b.png', use: '/home/u/b.png', ok: true }] }), staging)
   assert.equal(refused.ok, false)
   assert.equal(refused.error, 'error.oneFolder')
   // Nothing copied: several folders are fine, each result beside its file.
-  assert.equal(Model.checkedFiles(mixed, JSON.stringify({ staged: false, files: [
+  assert.equal(Model.checkedFiles(mixed, JSON.stringify({ staged: false, umask: '0022', files: [
     { path: '/shared/a.png', use: '/shared/a.png', ok: true },
     { path: '/home/u/b.png', use: '/home/u/b.png', ok: true }] }), staging).ok, true)
 })

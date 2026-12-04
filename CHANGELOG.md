@@ -7,7 +7,8 @@ OmaFilee now brings its own converter and is set up with one click.
 - **Only the files you chose.** A file in a folder other users can write to
   is copied to a private folder before converting, so it can't be swapped
   for something else (such as a folder) in between; the result is still
-  saved next to the original.
+  saved next to the original. A link someone else could have made is never
+  followed, and a result is never more readable than its original.
 - **One-click set-up.** Click **Set up** in the dial once: it downloads a build
   of Filee's converter (about 67 MB) from this repository's releases and
   checks it against the size and SHA-256 written in `engine.lock.json`. A
