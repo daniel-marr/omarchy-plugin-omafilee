@@ -142,9 +142,50 @@ class CheckFilesTest(unittest.TestCase):
         entry = result["files"][0]
         self.assertTrue(entry["ok"])
         self.assertEqual(self.read(entry["use"]), b"shared photo")
-        # The folder is the one the file was found in, through the link.
-        st = os.stat(shared)
+        # Results go beside the link, as chosen.
+        self.assertEqual(entry["dir"], self.tmp)
+        st = os.stat(self.tmp)
         self.assertEqual(entry["folder"], [str(st.st_dev), str(st.st_ino)])
+
+    def test_link_to_another_folder_reports_the_links_folder(self):
+        # link.png -> photos/photo.png: results go beside the link, as chosen;
+        # the folder path and its identity agree, so placing finds it.
+        photos = os.path.join(self.tmp, "photos")
+        os.mkdir(photos)
+        self.write(os.path.join(photos, "photo.png"))
+        link = os.path.join(self.tmp, "link.png")
+        os.symlink("photos/photo.png", link)
+        entry = self.run_check([link])["files"][0]
+        self.assertTrue(entry["ok"])
+        self.assertEqual(entry["dir"], self.tmp)
+        st = os.stat(self.tmp)
+        self.assertEqual(entry["folder"], [str(st.st_dev), str(st.st_ino)])
+
+    def test_results_of_a_linked_file_are_placed_beside_the_link(self):
+        # End to end: check, then place where the check said.
+        photos = os.path.join(self.tmp, "photos")
+        os.mkdir(photos)
+        self.write(os.path.join(photos, "photo.png"))
+        link = os.path.join(self.tmp, "link.png")
+        os.symlink(os.path.join(photos, "photo.png"), link)
+        result = self.run_check([link])
+        entry = result["files"][0]
+        self.write(os.path.join(result["results"], "link.webp"), b"converted")
+        device, inode = (int(n) for n in entry["folder"])
+        outcome = check_files.place(result["results"], entry["dir"], device, inode, entry["mode"], self.uid, top=self.tmp)
+        self.assertFalse(outcome["folderChanged"])
+        self.assertEqual(list(outcome["placed"].values()), [os.path.join(self.tmp, "link.webp")])
+
+    def test_file_in_a_linked_folder_reports_the_resolved_folder(self):
+        # ~/Pictures -> elsewhere/pictures (a link nobody else could make):
+        # the folder is named as it really is, so placing never follows the link.
+        real = os.path.join(self.tmp, "elsewhere", "pictures")
+        os.makedirs(real)
+        self.write(os.path.join(real, "photo.png"))
+        os.symlink(real, os.path.join(self.tmp, "Pictures"))
+        entry = self.run_check([os.path.join(self.tmp, "Pictures", "photo.png")])["files"][0]
+        self.assertTrue(entry["ok"])
+        self.assertEqual(entry["dir"], real)
 
     def test_link_inside_private_folder_is_copied(self):
         target = self.write(os.path.join(self.tmp, "photo.png"), b"photo")
@@ -213,7 +254,7 @@ class CheckFilesTest(unittest.TestCase):
         # swapping the name afterwards changes nothing.
         shared = self.shared()
         photo = self.write(os.path.join(shared, "photo.png"), b"checked")
-        fd, parent, trusted = check_files.walk(photo, self.uid, self.tmp)
+        fd, parent, trusted, _ = check_files.walk(photo, self.uid, self.tmp)
         try:
             self.assertFalse(trusted)
             os.rename(photo, os.path.join(shared, "old.png"))
@@ -291,6 +332,34 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(placed, "p1.png")).st_mode), 0o640)
         # A link a converter left is not carried over.
         self.assertFalse(os.path.lexists(os.path.join(placed, "link")))
+
+    def test_a_folder_that_fails_halfway_is_removed(self):
+        pages = os.path.join(self.results, "doc")
+        os.mkdir(pages)
+        self.write(os.path.join(pages, "p1.png"))
+        self.write(os.path.join(pages, "p2.png"))
+        os.mkdir(os.path.join(pages, "sub"))
+        self.write(os.path.join(pages, "sub", "p3.png"))
+        real = check_files.place_file
+        copied = []
+
+        def full_disk(source, dest_fd, name, mode):
+            if copied:
+                raise OSError(28, "No space left on device")
+            copied.append(name)
+            real(source, dest_fd, name, mode)
+
+        check_files.place_file = full_disk
+        try:
+            outcome = self.place()
+        finally:
+            check_files.place_file = real
+        self.assertEqual(copied, ["p1.png"])
+        self.assertEqual(outcome["failed"], [pages])
+        self.assertEqual(outcome["placed"], {})
+        # Nothing half done beside the original, and the next try gets the plain name.
+        self.assertEqual(os.listdir(self.folder), [])
+        self.assertEqual(list(self.place()["placed"].values()), [os.path.join(self.folder, "doc")])
 
     def test_a_folder_that_changed_gets_nothing(self):
         self.write(os.path.join(self.results, "photo.webp"))

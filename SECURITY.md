@@ -37,10 +37,11 @@ steps that show the problem.
   reads, so a file swapped in afterwards never reaches it. Its results are
   written to that private folder too, then copied into the original's folder
   by `check-files.py`. That folder is opened the same way and must still be
-  the one the file was found in. Each result is created new: an existing
+  the one the check opened. Each result is created new: an existing
   file or link with its name is never replaced or written through (the result
-  gets " (2)"). A result never gets more permissions than its input had.
-  Copied files are converted one folder at a time. Any one input refused
+  gets " (2)"). A result never gets more permissions than its input had,
+  and a result folder that can't be copied completely is removed rather than
+  left half done. Copied files are converted one folder at a time. Any one input refused
   stops the whole conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its
   catalogue is shown as plain text. The only links are the fixed websites of

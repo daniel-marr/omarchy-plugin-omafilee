@@ -637,14 +637,14 @@ function commonFormat(files) {
 }
 
 // What check-files.py says about `files`: { ok, staged, stagingFailed,
-// error, files, results, folder, mode } where `error` is the key of why not,
+// error, files, results, dir, folder, mode } where `error` is the key of why not,
 // and each file gains `use`, the path the converter gets (the file itself,
 // or a private copy of it). ok only when every file came back checked, in
 // order, with a `use` that is the file or lies inside `staging`: all or
 // nothing. With copies, `results` is where the converter writes (inside
-// `staging`), `folder` the [device, inode] of the one folder the originals
-// were found in, and `mode` the permission bits all of them allow: results
-// are placed there with no more than that.
+// `staging`), `dir` the one folder the originals were chosen in (links
+// resolved) and `folder` its [device, inode], and `mode` the permission
+// bits all of them allow: results are placed there with no more than that.
 function checkedFiles(files, text, staging) {
   var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
   var data
@@ -659,20 +659,23 @@ function checkedFiles(files, text, staging) {
     if (!entry || entry.ok !== true || entry.path !== files[i].path || typeof entry.use !== "string") return bad
     if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
     if (!isFolderId(entry.folder) || typeof entry.mode !== "number" || entry.mode < 0) return bad
+    if (typeof entry.dir !== "string" || entry.dir.charAt(0) !== "/") return bad
     mode &= entry.mode
-    out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use, folder: entry.folder })
+    out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use,
+               dir: entry.dir, folder: entry.folder })
   }
   var staged = data.staged === true
   if (!staged) return { ok: true, staged: false, stagingFailed: false, error: "", files: out, results: "", folder: null, mode: 0 }
   if (typeof data.results !== "string" || data.results.indexOf(staging + "/") !== 0) return bad
   // Results are converted into one folder, then placed in one: with
-  // originals in several, some would land beside the wrong files.
+  // originals in several, some would land beside the wrong files. (The
+  // folder each was chosen in, as check-files.py opened it.)
   if (out.some(function(f) {
-    return dirname(f.path) !== dirname(out[0].path) || f.folder[0] !== out[0].folder[0] || f.folder[1] !== out[0].folder[1]
+    return f.dir !== out[0].dir || f.folder[0] !== out[0].folder[0] || f.folder[1] !== out[0].folder[1]
   }))
     return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
   return { ok: true, staged: true, stagingFailed: false, error: "", files: out,
-           results: data.results, folder: out[0].folder, mode: mode }
+           results: data.results, dir: out[0].dir, folder: out[0].folder, mode: mode }
 }
 
 function isFolderId(folder) {
@@ -680,9 +683,10 @@ function isFolderId(folder) {
     && folder.every(function(n) { return typeof n === "string" && /^[0-9]+$/.test(n) })
 }
 
-// The command that places a conversion's results (check-files.py --place).
+// The command that places a conversion's results (check-files.py --place):
+// beside the files as chosen, in the folder `folder` identifies.
 function placeArgs(checked) {
-  return ["--place", checked.results, dirname(checked.files[0].path),
+  return ["--place", checked.results, checked.dir,
           checked.folder[0], checked.folder[1], String(checked.mode)]
 }
 
@@ -723,8 +727,8 @@ function isLiteralPath(path) {
 
 // `filee-cli convert` for these files: each given by `use` when it has one
 // (a checked path or a private copy), else its path. `outputFolder`, when
-// set, is where results go instead of next to the paths given: the folder of
-// the originals, when copies are converted.
+// set, is where results go instead of next to the paths given: the run's
+// private results folder, when copies are converted.
 function convertArgs(files, presetId, outputFolder) {
   var args = ["convert"]
   files.forEach(function(f) {

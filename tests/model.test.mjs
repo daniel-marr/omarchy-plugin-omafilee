@@ -123,7 +123,7 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
   const staging = '/home/u/.cache/omafilee/staging/1'
   const folder = ['2049', '18446744073709551557']
   const answer = files => JSON.stringify({ staged: true, results: staging + '/out', files })
-  const entry = (path, use, ok, mode = 0o644) => ({ path, use, ok, folder, mode })
+  const entry = (path, use, ok, mode = 0o644) => ({ path, use, ok, dir: '/shared', folder, mode })
   const good = Model.checkedFiles(list, answer([
     entry('/shared/photo.png', '/shared/photo.png', true),
     entry('/shared/b.png', staging + '/1/b.png', true, 0o600)]), staging)
@@ -144,7 +144,7 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
     entry('/shared/b.png', staging + '/1/b.png', true)]), staging).ok, false)
   // No folder identity, or results outside staging: nothing.
   assert.equal(Model.checkedFiles(list, answer([
-    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true, mode: 0o644 },
+    { path: '/shared/photo.png', use: '/shared/photo.png', ok: true, dir: '/shared', mode: 0o644 },
     entry('/shared/b.png', staging + '/1/b.png', true)]), staging).ok, false)
   assert.equal(Model.checkedFiles(list, JSON.stringify({ staged: true, results: '/shared', files: [
     entry('/shared/photo.png', '/shared/photo.png', true),
@@ -161,7 +161,7 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
 test('checkedFiles allows copies only from one folder', () => {
   const staging = '/c/staging/1'
   const answer = (staged, files) => JSON.stringify({ staged, results: staged ? staging + '/out' : '', files })
-  const entry = (path, use, folder) => ({ path, use, ok: true, folder, mode: 0o644 })
+  const entry = (path, use, folder, dir = path.slice(0, path.lastIndexOf('/'))) => ({ path, use, ok: true, dir, folder, mode: 0o644 })
   const same = files(['/shared/a.png', '/shared/b.png'])
   const ok = Model.checkedFiles(same, answer(true, [
     entry('/shared/a.png', staging + '/0/a.png', ['1', '5']),
@@ -176,8 +176,18 @@ test('checkedFiles allows copies only from one folder', () => {
   // The same name, but found in different folders (one reached by a link): refused too.
   const linked = Model.checkedFiles(same, answer(true, [
     entry('/shared/a.png', staging + '/0/a.png', ['1', '5']),
-    entry('/shared/b.png', staging + '/1/b.png', ['1', '6'])]), staging)
+    entry('/shared/b.png', staging + '/1/b.png', ['1', '6'], '/elsewhere')]), staging)
   assert.equal(linked.error, 'error.oneFolder')
+  // Links from one folder to files in another: placed where the files were found.
+  const viaLinks = Model.checkedFiles(files(['/home/u/a.png', '/home/u/b.png']), answer(true, [
+    entry('/home/u/a.png', staging + '/0/a.png', ['1', '7'], '/home/u/photos'),
+    entry('/home/u/b.png', staging + '/1/b.png', ['1', '7'], '/home/u/photos')]), staging)
+  assert.equal(viaLinks.ok, true)
+  assert.equal(viaLinks.dir, '/home/u/photos')
+  // No folder path: nothing.
+  assert.equal(Model.checkedFiles(same, JSON.stringify({ staged: true, results: staging + '/out', files: [
+    { path: '/shared/a.png', use: staging + '/0/a.png', ok: true, folder: ['1', '5'], mode: 0o644 },
+    entry('/shared/b.png', staging + '/1/b.png', ['1', '5'])] }), staging).ok, false)
   // Nothing copied: several folders are fine, each result beside its file.
   assert.equal(Model.checkedFiles(mixed, answer(false, [
     entry('/shared/a.png', '/shared/a.png', ['1', '5']),
@@ -191,8 +201,9 @@ test('convertArgs converts copies into the private results folder', () => {
 })
 
 test('placeArgs names the originals folder, its identity and the allowed mode', () => {
-  const checked = { results: '/c/s/out', files: [{ path: '/shared/b.png' }], folder: ['1', '5'], mode: 0o640 }
-  assert.deepEqual([...Model.placeArgs(checked)], ['--place', '/c/s/out', '/shared', '1', '5', String(0o640)])
+  // The folder the file was found in, not the link's: /home/u/link.png -> photos/b.png.
+  const checked = { results: '/c/s/out', files: [{ path: '/home/u/link.png' }], dir: '/home/u/photos', folder: ['1', '5'], mode: 0o640 }
+  assert.deepEqual([...Model.placeArgs(checked)], ['--place', '/c/s/out', '/home/u/photos', '1', '5', String(0o640)])
 })
 
 test('placedResult reports placed paths, and fails what was not placed', () => {
