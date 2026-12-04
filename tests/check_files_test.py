@@ -216,6 +216,41 @@ class CheckFilesTest(unittest.TestCase):
         self.assertEqual([f["ok"] for f in result["files"]], [False, False])
         self.assertFalse(result["stagingFailed"])
 
+    def setfacl(self, *args):
+        import shutil
+        import subprocess
+        if not shutil.which("setfacl"):
+            self.skipTest("setfacl is not installed")
+        if subprocess.run(["setfacl", *args], capture_output=True).returncode != 0:
+            self.skipTest("this filesystem has no access lists")
+
+    def test_input_with_an_access_list_counts_as_private(self):
+        # rw-r--r-- by its bits, but the group bits are only the list's mask.
+        photo = self.write(os.path.join(self.tmp, "photo.png"))
+        os.chmod(photo, 0o644)
+        self.setfacl("-m", "u:nobody:r", photo)
+        ours = os.umask(0o022)
+        try:
+            result = self.run_check([photo])
+        finally:
+            os.umask(ours)
+        self.assertTrue(result["files"][0]["ok"])
+        self.assertEqual(result["umask"], "0077")
+
+    def test_private_file_is_refused_where_the_folder_sets_permissions(self):
+        # A default access list reaches new files whatever the umask says.
+        folder = os.path.join(self.tmp, "team")
+        os.mkdir(folder, 0o700)
+        private = self.write(os.path.join(folder, "private.png"))
+        public = self.write(os.path.join(folder, "public.png"))
+        self.setfacl("-d", "-m", "u:nobody:r", folder)
+        os.chmod(private, 0o600)
+        self.setfacl("-b", public)
+        os.chmod(public, 0o644)
+        result = self.run_check([private, public])
+        self.assertEqual([f["ok"] for f in result["files"]], [False, True])
+        self.assertEqual(result["files"][0]["why"], "acl")
+
     def test_copy_comes_from_the_checked_handle(self):
         # Swapping the name after the file is opened changes nothing.
         shared = os.path.join(self.tmp, "shared")

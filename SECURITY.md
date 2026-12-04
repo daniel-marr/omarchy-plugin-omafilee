@@ -33,7 +33,9 @@ steps that show the problem.
   (`~/.cache/omafilee/staging/`, mode 700). The copy is what the converter
   reads, so a file, folder or link swapped in never reaches it. The
   converter runs with a umask that keeps every result from being more
-  readable than the file it came from. Results are saved beside the original, so copied files are
+  readable than the file it came from. A file with an access list (ACL)
+  counts as private, and a file not everyone may read is not converted in
+  a folder whose default access list would give the result to others. Results are saved beside the original, so copied files are
   converted one folder at a time. Any one input refused stops the whole
   conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its

@@ -28,7 +28,15 @@ Prints one JSON document:
 
 "umask" is what the converter must run with: this process's, plus no access
 for group or others wherever one of the inputs doesn't let them read it. A
-result is then never more readable than the file it came from.
+result is then never more readable than the file it came from. Mode bits
+don't tell the whole story where access lists (ACLs) are used, so:
+
+- An input with an access list counts as private: its group bits are only
+  the list's mask, not what any one account may do.
+- A folder with a default access list gives new files that list whatever the
+  umask says. A file that isn't readable by everyone is refused there
+  ("why": "acl" in its entry) rather than converted into something more
+  accounts can read.
 
 "stagingFailed" is true when a file was fine but the private copy couldn't be
 made (a full or unwritable cache), so the dial can say so.
@@ -37,6 +45,7 @@ Exit codes: 0 checked (see "ok"), 2 wrong arguments. Started by
 Converter.qml with python3 -I. Standard library only.
 """
 
+import errno
 import json
 import os
 import stat
@@ -130,9 +139,31 @@ def open_file(path, top="/"):
         os.close(fd)
 
 
-def readable_mask(mode):
-    """Umask bits that keep a result from being more readable than a file of `mode`."""
+def has_acl(target, name="system.posix_acl_access"):
+    """Whether the file (a path or an open handle) carries an access list;
+    with name "system.posix_acl_default", whether a folder gives one to new
+    files. Where it can't be told, it is taken to: the careful answer."""
+    try:
+        os.getxattr(target, name)
+        return True
+    except OSError as error:
+        return error.errno not in (errno.ENODATA, errno.ENOTSUP)
+
+
+def readable_mask(mode, target):
+    """Umask bits that keep a result from being more readable than the file
+    `target` (a path or an open handle) of `mode`. With an access list the
+    mode's group bits are only its mask, so the file counts as private."""
+    if has_acl(target):
+        return 0o077
     return (0 if mode & stat.S_IRGRP else 0o070) | (0 if mode & stat.S_IROTH else 0o007)
+
+
+def may_convert_into(folder, needed):
+    """Whether a result that needs the umask bits `needed` can be made in
+    `folder`: not when the folder hands new files an access list of its
+    own, which no umask restrains."""
+    return not needed or not has_acl(folder, "system.posix_acl_default")
 
 
 class StagingError(Exception):
@@ -202,7 +233,11 @@ def check(staging, paths, uid, top="/"):
                 # Nobody else can change it: it is what it is now.
                 mode = os.lstat(path).st_mode
                 if stat.S_ISREG(mode):
-                    mask |= readable_mask(mode)
+                    needed = readable_mask(mode, path)
+                    if not may_convert_into(os.path.dirname(path), needed):
+                        entry["why"] = "acl"
+                        continue
+                    mask |= needed
                     entry["ok"] = True
                 continue
             real = resolve(path, uid, top)
@@ -214,10 +249,14 @@ def check(staging, paths, uid, top="/"):
                 mode = os.fstat(fd).st_mode
                 if not stat.S_ISREG(mode):
                     continue
+                needed = readable_mask(mode, fd)
+                if not may_convert_into(os.path.dirname(path), needed):
+                    entry["why"] = "acl"
+                    continue
                 os.set_blocking(fd, True)
                 staged = True
                 entry["use"] = stage(fd, os.path.basename(path), staging, index)
-                mask |= readable_mask(mode)
+                mask |= needed
                 entry["ok"] = True
             finally:
                 os.close(fd)

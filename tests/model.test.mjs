@@ -141,6 +141,10 @@ test('checkedFiles is all or nothing, and copies stay in staging', () => {
   assert.equal(Model.checkedFiles(list, JSON.stringify({ staged: true, umask: '22; rm', files: [
     { path: '/shared/photo.png', use: '/shared/photo.png', ok: true },
     { path: '/shared/b.png', use: staging + '/1/b.png', ok: true }] }), staging).ok, false)
+  // A private file in a folder that sets its own permissions says so.
+  assert.equal(Model.checkedFiles(list, JSON.stringify({ staged: false, umask: '0022', files: [
+    { path: '/shared/photo.png', use: '/shared/photo.png', ok: false, why: 'acl' },
+    { path: '/shared/b.png', use: '/shared/b.png', ok: true }] }), staging).error, 'error.folderAcl')
   // Missing, reordered or unreadable answers: nothing.
   assert.equal(Model.checkedFiles(list, answer([{ path: '/shared/photo.png', use: '/shared/photo.png', ok: true }]), staging).ok, false)
   assert.equal(Model.checkedFiles(list, 'nope', staging).ok, false)

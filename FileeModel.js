@@ -654,6 +654,10 @@ function checkedFiles(files, text, staging) {
   var out = []
   for (var i = 0; i < files.length; i++) {
     var entry = data.files[i]
+    // The folder gives new files permissions of its own (an access list):
+    // a file not everyone may read isn't converted there.
+    if (entry && entry.ok === false && entry.why === "acl")
+      return { ok: false, staged: false, stagingFailed: false, error: "error.folderAcl", files: [] }
     if (!entry || entry.ok !== true || entry.path !== files[i].path || typeof entry.use !== "string") return bad
     if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
     out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use })
