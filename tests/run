@@ -10,6 +10,7 @@ bash -n "$root/scripts/dev-install.sh"
 bash -n "$root/engine/build.sh"
 bash -n "$root/engine/smoke.sh"
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/engine/fetch-bundled.py"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$root/pick-files.py"
 node --check "$root/scripts/dev-engine.mjs"
 node --test "$root"/tests/*.test.mjs
 

@@ -7,7 +7,7 @@ set -euo pipefail
 id="daniel-marr.omafilee"
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$id"
-files=(manifest.json engine.lock.json BarWidget.qml Converter.qml FormatsWindow.qml FileeModel.js EngineInstall.js
+files=(manifest.json engine.lock.json BarWidget.qml Converter.qml FormatsWindow.qml FileeModel.js EngineInstall.js pick-files.py
   i18n/en.json LICENSE NOTICE.md README.md)
 
 mkdir -p "$dest"

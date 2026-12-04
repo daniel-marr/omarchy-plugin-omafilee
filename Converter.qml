@@ -798,12 +798,18 @@ Item {
     onFinished: function(exitCode) { root.finishConvert(exitCode, convertOut.text) }
   }
 
+  // The desktop's file chooser, through pick-files.py: it answers with file
+  // URIs, so a file name containing a newline stays one file. (Omarchy's
+  // omarchy-file-select prints decoded paths a line each, which can't.)
   Job {
     id: pickProc
-    command: ["omarchy-file-select", "--title", strings.t("picker.title"), "--multiple"]
+    command: ["python3", "-I", String(Qt.resolvedUrl("pick-files.py")).replace(/^file:\/\//, ""), strings.t("picker.title")]
     stdout: StdioCollector { id: pickOut; waitForEnd: true; onStreamFinished: pickProc.step() }
     onFinished: function(exitCode) {
-      if (exitCode === 0) root.loadFiles(String(pickOut.text || "").split("\n"))
+      if (exitCode !== 0) return
+      var paths = Model.pickedPaths(pickOut.text)
+      if (paths === null) root.showError(strings.t("error.picker"))
+      else root.loadFiles(paths)
     }
   }
 
