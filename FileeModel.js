@@ -642,7 +642,9 @@ function commonFormat(files) {
 // private copy of it). ok only when every file came back checked, in order,
 // with a `use` that is the file or lies inside `staging`: all or nothing.
 // `umask` is what the converter must run with, so a result is never more
-// readable than its input.
+// readable than its input. With copies, `results` is the private folder
+// (inside `staging`) the converter must write to; check-files.py --place
+// saves from there.
 function checkedFiles(files, text, staging) {
   var bad = { ok: false, staged: false, stagingFailed: false, error: "error.notFiles", files: [] }
   var data
@@ -654,10 +656,6 @@ function checkedFiles(files, text, staging) {
   var out = []
   for (var i = 0; i < files.length; i++) {
     var entry = data.files[i]
-    // The folder gives new files permissions of its own (an access list):
-    // a file not everyone may read isn't converted there.
-    if (entry && entry.ok === false && entry.why === "acl")
-      return { ok: false, staged: false, stagingFailed: false, error: "error.folderAcl", files: [] }
     if (!entry || entry.ok !== true || entry.path !== files[i].path || typeof entry.use !== "string") return bad
     if (entry.use !== files[i].path && entry.use.indexOf(staging + "/") !== 0) return bad
     out.push({ path: files[i].path, name: files[i].name, format: files[i].format, use: entry.use })
@@ -667,7 +665,37 @@ function checkedFiles(files, text, staging) {
   var staged = data.staged === true
   if (staged && out.some(function(f) { return dirname(f.path) !== dirname(out[0].path) }))
     return { ok: false, staged: false, stagingFailed: false, error: "error.oneFolder", files: [] }
-  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out, umask: data.umask }
+  var results = staged ? data.results : ""
+  if (staged && (typeof results !== "string" || results.indexOf(staging + "/") !== 0)) return bad
+  return { ok: true, staged: staged, stagingFailed: false, error: "", files: out, umask: data.umask, results: results }
+}
+
+// `parsed` (parseResult) after check-files.py --place answered `text`: each
+// output is named where it was saved, and a file whose results weren't all
+// saved is failed with `error`. An unreadable answer saves nothing.
+function placedResult(parsed, text, results, error) {
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { data = null }
+  var placed = data && data.placed && typeof data.placed === "object" ? data.placed : ({})
+  var prefix = results + "/"
+  function saved(output) {
+    if (output.indexOf(prefix) !== 0) return null
+    var rest = output.slice(prefix.length)
+    var slash = rest.indexOf("/")
+    var to = placed[prefix + (slash < 0 ? rest : rest.slice(0, slash))]
+    return typeof to !== "string" ? null : slash < 0 ? to : to + rest.slice(slash)
+  }
+  return {
+    ok: parsed.ok,
+    error: parsed.error,
+    files: parsed.files.map(function(f) {
+      if (f.state !== "done") return f
+      var outputs = f.outputs.map(saved)
+      if (outputs.some(function(o) { return o === null }))
+        return { source: f.source, state: "failed", outputs: [], error: error, needs: [] }
+      return { source: f.source, state: f.state, outputs: outputs, error: f.error, needs: f.needs }
+    })
+  }
 }
 
 function isLiteralPath(path) {
@@ -676,8 +704,8 @@ function isLiteralPath(path) {
 
 // `filee-cli convert` for these files: each given by `use` when it has one
 // (a checked path or a private copy), else its path. `outputFolder`, when
-// set, is where results go instead of next to the paths given: the folder of
-// the originals, when copies are converted.
+// set, is where results go instead of next to the paths given: the private
+// results folder, when copies are converted.
 function convertArgs(files, presetId, outputFolder) {
   var args = ["convert"]
   files.forEach(function(f) {

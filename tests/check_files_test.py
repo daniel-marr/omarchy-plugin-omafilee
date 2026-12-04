@@ -168,8 +168,10 @@ class CheckFilesTest(unittest.TestCase):
         try:
             self.assertEqual(self.run_check([public])["umask"], "0022")
             self.assertEqual(self.run_check([public, private])["umask"], "0077")
+            # Readable by its group only: which group a result gets isn't
+            # known, so that is private too.
             os.chmod(private, 0o640)
-            self.assertEqual(self.run_check([private])["umask"], "0027")
+            self.assertEqual(self.run_check([private])["umask"], "0077")
         finally:
             os.umask(ours)
 
@@ -237,8 +239,9 @@ class CheckFilesTest(unittest.TestCase):
         self.assertTrue(result["files"][0]["ok"])
         self.assertEqual(result["umask"], "0077")
 
-    def test_private_file_is_refused_where_the_folder_sets_permissions(self):
-        # A default access list reaches new files whatever the umask says.
+    def test_private_file_is_copied_where_the_folder_sets_permissions(self):
+        # A default access list reaches new files whatever the umask says:
+        # the private file is copied, so --place saves its result private.
         folder = os.path.join(self.tmp, "team")
         os.mkdir(folder, 0o700)
         private = self.write(os.path.join(folder, "private.png"))
@@ -248,8 +251,10 @@ class CheckFilesTest(unittest.TestCase):
         self.setfacl("-b", public)
         os.chmod(public, 0o644)
         result = self.run_check([private, public])
-        self.assertEqual([f["ok"] for f in result["files"]], [False, True])
-        self.assertEqual(result["files"][0]["why"], "acl")
+        self.assertEqual([f["ok"] for f in result["files"]], [True, True])
+        self.assertTrue(result["files"][0]["use"].startswith(self.staging + "/"))
+        self.assertEqual(result["files"][1]["use"], public)
+        self.assertEqual(result["results"], os.path.join(self.staging, "out"))
 
     def test_copy_comes_from_the_checked_handle(self):
         # Swapping the name after the file is opened changes nothing.
@@ -266,6 +271,123 @@ class CheckFilesTest(unittest.TestCase):
             os.close(fd)
         with open(copy, "rb") as f:
             self.assertEqual(f.read(), b"checked")
+
+
+class PlaceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.chmod(self.tmp, 0o700)
+        self.uid = os.getuid()
+        self.results = os.path.join(self.tmp, "staging", "out")
+        os.makedirs(self.results, 0o700)
+        self.folder = os.path.join(self.tmp, "shared")
+        os.mkdir(self.folder)
+        os.chmod(self.folder, 0o777)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp)
+
+    def write(self, path, data=b"result"):
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def read(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def place(self, folder=None):
+        return check_files.place(self.results, folder or self.folder, self.uid, top=self.tmp)
+
+    def test_result_is_saved_private(self):
+        source = self.write(os.path.join(self.results, "photo.webp"))
+        os.chmod(source, 0o644)
+        outcome = self.place()
+        saved = os.path.join(self.folder, "photo.webp")
+        self.assertEqual(outcome, {"placed": {source: saved}, "failed": []})
+        self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), 0o600)
+        self.assertEqual(self.read(saved), b"result")
+
+    def test_result_is_private_whatever_the_folders_defaults(self):
+        import shutil
+        import subprocess
+        if not shutil.which("setfacl") or subprocess.run(
+                ["setfacl", "-d", "-m", "u:nobody:r,o::r", self.folder], capture_output=True).returncode != 0:
+            self.skipTest("no access lists here")
+        self.write(os.path.join(self.results, "photo.webp"))
+        self.place()
+        saved = os.path.join(self.folder, "photo.webp")
+        self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), 0o600)
+        # Whatever the list names, nobody but the owner gets anything.
+        acl = subprocess.run(["getfacl", "-cp", saved], capture_output=True, text=True).stdout
+        for line in acl.splitlines():
+            if line and not line.startswith(("user::", "mask::")):
+                effective = line.split("#effective:")[-1] if "#effective:" in line else line.split(":")[2]
+                self.assertEqual(effective.strip()[:3], "---", line)
+
+    def test_a_taken_name_is_left_alone(self):
+        self.write(os.path.join(self.results, "photo.webp"), b"new")
+        theirs = self.write(os.path.join(self.folder, "photo.webp"), b"theirs")
+        outcome = self.place()
+        self.assertEqual(list(outcome["placed"].values()), [os.path.join(self.folder, "photo (2).webp")])
+        self.assertEqual(self.read(theirs), b"theirs")
+
+    def test_a_link_at_the_name_is_never_written_through(self):
+        # To an existing file, and to one that doesn't exist yet.
+        kept = self.write(os.path.join(self.tmp, "kept"), b"keep")
+        self.write(os.path.join(self.results, "a.webp"), b"new")
+        self.write(os.path.join(self.results, "b.webp"), b"new")
+        os.symlink(kept, os.path.join(self.folder, "a.webp"))
+        os.symlink(os.path.join(self.tmp, "planted"), os.path.join(self.folder, "b.webp"))
+        outcome = self.place()
+        self.assertEqual(sorted(os.path.basename(p) for p in outcome["placed"].values()), ["a (2).webp", "b (2).webp"])
+        self.assertEqual(self.read(kept), b"keep")
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "planted")))
+
+    def test_result_folders_are_saved_private_without_links(self):
+        pages = os.path.join(self.results, "doc")
+        os.mkdir(pages)
+        self.write(os.path.join(pages, "p1.png"))
+        os.symlink("/etc/passwd", os.path.join(pages, "link"))
+        outcome = self.place()
+        saved = os.path.join(self.folder, "doc")
+        self.assertEqual(outcome["placed"], {pages: saved})
+        self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), 0o700)
+        self.assertEqual(os.listdir(saved), ["p1.png"])
+
+    def test_a_folder_renamed_over_a_new_one_is_not_written_to(self):
+        # Between making "doc" and opening it, someone renames one of this
+        # user's folders over it: nothing is written into it.
+        pages = os.path.join(self.results, "doc")
+        os.mkdir(pages)
+        self.write(os.path.join(pages, "p1.png"))
+        mine = os.path.join(self.folder, "mine")
+        os.mkdir(mine)
+        self.write(os.path.join(mine, "keep.txt"), b"keep")
+        real = os.mkdir
+
+        def then_swap(name, mode=0o777, *, dir_fd=None):
+            real(name, mode, dir_fd=dir_fd)
+            if name == "doc" and dir_fd is not None:
+                os.rename(mine, os.path.join(self.folder, "doc"))
+
+        os.mkdir = then_swap
+        try:
+            outcome = self.place()
+        finally:
+            os.mkdir = real
+        self.assertEqual(outcome, {"placed": {}, "failed": [pages]})
+        self.assertEqual(os.listdir(os.path.join(self.folder, "doc")), ["keep.txt"])
+
+    def test_folder_behind_someone_elses_link_gets_nothing(self):
+        self.write(os.path.join(self.results, "photo.webp"))
+        private = os.path.join(self.tmp, "private")
+        os.mkdir(private)
+        os.symlink(private, os.path.join(self.folder, "here"))
+        outcome = self.place(os.path.join(self.folder, "here"))
+        self.assertEqual(outcome["placed"], {})
+        self.assertEqual(os.listdir(private), [])
 
 
 if __name__ == "__main__":

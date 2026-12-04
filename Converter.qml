@@ -389,6 +389,8 @@ Item {
   readonly property string stagingRoot: (Quickshell.env("XDG_CACHE_HOME") || (root.home + "/.cache")) + "/omafilee/staging"
   property string staging: ""
   property var usedFor: ({})
+  // With copies: what check-files.py answered, until their results are saved.
+  property var placing: null
 
   function scriptPath(name) {
     return String(Qt.resolvedUrl(name)).replace(/^file:\/\//, "")
@@ -429,6 +431,7 @@ Item {
     }
     var files = checked.files
     if (!checked.staged) root.clearStaging()
+    root.placing = checked.staged ? checked : null
     var map = ({})
     files.forEach(function(f) { map[f.use] = f.path })
     root.usedFor = map
@@ -437,13 +440,14 @@ Item {
     // converter starts (FFmpeg, LibreOffice...) along with it. SIGINT is
     // Filee's clean cancel; the shell ignores it, and a child inherits that,
     // so it is turned back on for the converter.
-    // Copies are converted with results sent to the originals' folder
-    // (checkedFiles allows copies only when there is one).
+    // Copies are converted into a private folder; check-files.py --place
+    // then saves the results in the originals' folder (checkedFiles allows
+    // copies only when there is one), never the converter itself.
     // With check-files.py's umask: a result is never more readable than the
     // file it came from.
     convertProc.command = ["sh", "-c", 'umask "$1" && shift && exec "$@"', "omafilee-convert", checked.umask,
                            "env", "--default-signal=INT", "setsid", "--wait", root.enginePaths.executable]
-      .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? Model.dirname(files[0].path) : ""))
+      .concat(Model.convertArgs(files, root.activeSlice.id, checked.staged ? checked.results : ""))
     convertProc.begin()
   }
 
@@ -504,6 +508,32 @@ Item {
   }
 
   function finishConvert(exitCode, stdoutText) {
+    if (root.placing && !root.cancelling && Model.parseResult(stdoutText).ok) {
+      // Save the results where the originals are, then report.
+      root.convertedText = stdoutText
+      root.convertedExit = exitCode
+      resultsProc.command = ["python3", "-I", root.scriptPath("check-files.py"), "--place",
+                             root.placing.results, Model.dirname(root.placing.files[0].path)]
+      resultsProc.begin()
+      return
+    }
+    root.reportConvert(exitCode, stdoutText, "")
+  }
+
+  property string convertedText: ""
+  property int convertedExit: 0
+
+  // Saving is not stopped by a cancel: the conversion is over.
+  function resultsSaved(placeText) {
+    root.cancelling = false
+    var text = root.convertedText
+    root.convertedText = ""
+    root.reportConvert(root.convertedExit, text, placeText)
+  }
+
+  function reportConvert(exitCode, stdoutText, placeText) {
+    var placing = root.placing
+    root.placing = null
     root.busy = false
     root.clearStaging()
     if (root.cancelling) {
@@ -517,6 +547,7 @@ Item {
         : exitCode === 0 ? strings.t("error.noResult") : strings.t("error.exit").arg(exitCode))
       return
     }
+    if (placing) parsed = Model.placedResult(parsed, placeText, placing.results, strings.t("error.place"))
     var summary = Model.summarize(parsed)
     // Copies report their own paths: name the originals the user chose.
     summary.failedSources = summary.failedSources.map(function(source) { return root.usedFor[source] || source })
@@ -818,6 +849,12 @@ Item {
     id: checkProc
     stdout: StdioCollector { id: checkOut; waitForEnd: true; onStreamFinished: checkProc.step() }
     onFinished: root.filesChecked(checkOut.text)
+  }
+
+  Job {
+    id: resultsProc
+    stdout: StdioCollector { id: resultsOut; waitForEnd: true; onStreamFinished: resultsProc.step() }
+    onFinished: root.resultsSaved(resultsOut.text)
   }
 
   Job {

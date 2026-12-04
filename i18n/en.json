@@ -70,5 +70,5 @@
   "error.picker": "The chooser's answer couldn't be read",
   "error.staging": "Couldn't make a private copy to convert. Is the disk full?",
   "error.oneFolder": "Files from a shared folder convert one folder at a time",
-  "error.folderAcl": "This folder sets its own permissions on new files, so a private file can't be converted here"
+  "error.place": "Converted, but couldn't save the result beside the original"
 }

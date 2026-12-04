@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""Checks the files OmaFilee is about to convert, and binds each one to the
-file the user chose.
+"""Checks the files OmaFilee is about to convert and binds each one to the
+file the user chose; afterwards, saves the results of private copies.
 
     check-files.py <staging folder> <path>...
+    check-files.py --place <results folder> <folder>
 
-For each path:
+Checking, for each path:
 
 - If no other user can change the way to it (no part of the path is a link,
   every folder on it is owned by this user or root and writable by nobody
@@ -24,24 +25,31 @@ For each path:
 Prints one JSON document:
 
     {"files": [{"path": <as given>, "use": <path to convert>, "ok": bool}],
-     "staged": bool, "stagingFailed": bool, "umask": <octal string>}
+     "staged": bool, "stagingFailed": bool, "umask": <octal string>,
+     "results": <folder, or "">}
 
-"umask" is what the converter must run with: this process's, plus no access
-for group or others wherever one of the inputs doesn't let them read it. A
-result is then never more readable than the file it came from. Mode bits
-don't tell the whole story where access lists (ACLs) are used, so:
+Results. A file converted where it is has its results written beside it by
+the converter, which must run with "umask": this process's, plus no access
+for anyone else if one of those files is private (not readable by everyone,
+or carrying an access list, whose group bits say little). When anything was
+copied, the converter must instead write into "results", a private folder,
+and --place saves from there (a private file in a folder whose default
+access list would override the umask is copied too, for that reason).
 
-- An input with an access list counts as private: its group bits are only
-  the list's mask, not what any one account may do.
-- A folder with a default access list gives new files that list whatever the
-  umask says. A file that isn't readable by everyone is refused there
-  ("why": "acl" in its entry) rather than converted into something more
-  accounts can read.
+Placing copies everything in <results folder> into <folder>, reached the
+same way as an input (no link of anyone else's followed). Every file is
+created new, which never follows a link or replaces anything (a taken name
+gets " (2)", as Filee does), and is made private to this user before any
+content is written, whatever the folder's defaults; folders likewise.
+Nothing is ever removed: a result that fails partway is reported and left.
+Prints:
+
+    {"placed": {<result path>: <saved path>}, "failed": [<result path>...]}
 
 "stagingFailed" is true when a file was fine but the private copy couldn't be
 made (a full or unwritable cache), so the dial can say so.
 
-Exit codes: 0 checked (see "ok"), 2 wrong arguments. Started by
+Exit codes: 0 done (see the JSON), 2 wrong arguments. Started by
 Converter.qml with python3 -I. Standard library only.
 """
 
@@ -53,6 +61,9 @@ import sys
 
 COPY_CHUNK = 1 << 20
 MAX_LINKS = 40
+MAX_NAME_TRIES = 1000
+NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def only_trusted_can_change(directory, entry, uid):
@@ -123,9 +134,9 @@ def resolve(path, uid, top="/"):
     return None
 
 
-def open_file(path, top="/"):
+def open_file(path, top="/", flags=os.O_RDONLY | os.O_NOFOLLOW | os.O_NOCTTY | os.O_NONBLOCK):
     """Opens `path` for reading without following a link anywhere in it
-    (and without waiting, should it be a pipe)."""
+    (and without waiting, should it be a pipe); with flags=FOLDER, a folder."""
     top = top.rstrip("/")
     parts = [part for part in path[len(top):].split("/") if part]
     fd = os.open(top or "/", os.O_PATH | os.O_DIRECTORY)
@@ -134,7 +145,7 @@ def open_file(path, top="/"):
             inner = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = inner
-        return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NOCTTY | os.O_NONBLOCK, dir_fd=fd)
+        return os.open(parts[-1], flags, dir_fd=fd)
     finally:
         os.close(fd)
 
@@ -150,20 +161,11 @@ def has_acl(target, name="system.posix_acl_access"):
         return error.errno not in (errno.ENODATA, errno.ENOTSUP)
 
 
-def readable_mask(mode, target):
-    """Umask bits that keep a result from being more readable than the file
-    `target` (a path or an open handle) of `mode`. With an access list the
-    mode's group bits are only its mask, so the file counts as private."""
-    if has_acl(target):
-        return 0o077
-    return (0 if mode & stat.S_IRGRP else 0o070) | (0 if mode & stat.S_IROTH else 0o007)
-
-
-def may_convert_into(folder, needed):
-    """Whether a result that needs the umask bits `needed` can be made in
-    `folder`: not when the folder hands new files an access list of its
-    own, which no umask restrains."""
-    return not needed or not has_acl(folder, "system.posix_acl_default")
+def is_private(mode, target):
+    """Whether the file `target` (a path or an open handle) of `mode` is
+    not everyone's to read. With an access list it counts as private: the
+    mode's bits then say little about who may read it."""
+    return not mode & stat.S_IROTH or has_acl(target)
 
 
 class StagingError(Exception):
@@ -229,34 +231,32 @@ def check(staging, paths, uid, top="/"):
         if not path.startswith("/"):
             continue
         try:
+            real = path
             if stays_put(path, uid, top):
                 # Nobody else can change it: it is what it is now.
                 mode = os.lstat(path).st_mode
-                if stat.S_ISREG(mode):
-                    needed = readable_mask(mode, path)
-                    if not may_convert_into(os.path.dirname(path), needed):
-                        entry["why"] = "acl"
-                        continue
-                    mask |= needed
+                if not stat.S_ISREG(mode):
+                    continue
+                private = is_private(mode, path)
+                if not (private and has_acl(os.path.dirname(path), "system.posix_acl_default")):
+                    if private:
+                        mask |= 0o077
                     entry["ok"] = True
-                continue
-            real = resolve(path, uid, top)
-            if real is None:
-                continue
+                    continue
+                # Private, in a folder whose defaults no umask restrains:
+                # copied, so its results are saved private by --place.
+            else:
+                real = resolve(path, uid, top)
+                if real is None:
+                    continue
             fd = open_file(real, top)
             try:
                 # One open handle: checked, then copied from.
-                mode = os.fstat(fd).st_mode
-                if not stat.S_ISREG(mode):
-                    continue
-                needed = readable_mask(mode, fd)
-                if not may_convert_into(os.path.dirname(path), needed):
-                    entry["why"] = "acl"
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
                 os.set_blocking(fd, True)
                 staged = True
                 entry["use"] = stage(fd, os.path.basename(path), staging, index)
-                mask |= needed
                 entry["ok"] = True
             finally:
                 os.close(fd)
@@ -264,14 +264,105 @@ def check(staging, paths, uid, top="/"):
             staging_failed = True
         except OSError:
             continue
-    return {"files": files, "staged": staged, "stagingFailed": staging_failed, "umask": "%04o" % mask}
+    results = ""
+    if staged and not staging_failed:
+        results = os.path.join(staging, "out")
+        try:
+            os.mkdir(results, 0o700)
+        except OSError:
+            staging_failed = True
+            results = ""
+    return {"files": files, "staged": staged, "stagingFailed": staging_failed,
+            "umask": "%04o" % mask, "results": results}
+
+
+def names_for(name):
+    """`name`, then "stem (2).ext", "stem (3).ext"... as Filee names a taken result."""
+    yield name
+    stem, ext = os.path.splitext(name)
+    for n in range(2, MAX_NAME_TRIES):
+        yield "%s (%d)%s" % (stem, n, ext)
+
+
+def place_entry(source, dest_fd, name, uid):
+    """Copies the result `source` (a file, or a folder of them) to a new
+    `name` in the open folder `dest_fd`, private to this user from the
+    start. FileExistsError if the name is taken; nothing is replaced."""
+    mode = os.lstat(source).st_mode
+    if stat.S_ISREG(mode):
+        out = os.open(name, NEW, 0o600, dir_fd=dest_fd)
+        try:
+            # Before any content: a folder's default access list can't widen it.
+            os.fchmod(out, 0o600)
+            with open(source, "rb") as result:
+                while True:
+                    chunk = result.read(COPY_CHUNK)
+                    if not chunk:
+                        break
+                    while chunk:
+                        chunk = chunk[os.write(out, chunk):]
+        finally:
+            os.close(out)
+    elif stat.S_ISDIR(mode):
+        os.mkdir(name, 0o700, dir_fd=dest_fd)
+        sub = os.open(name, FOLDER, dir_fd=dest_fd)
+        try:
+            # Only the folder just made: this user's, and still empty.
+            if os.fstat(sub).st_uid != uid or os.listdir(sub):
+                raise OSError(errno.EBUSY, "not the folder just made", name)
+            os.fchmod(sub, 0o700)
+            for child in sorted(os.listdir(source)):
+                try:
+                    place_entry(os.path.join(source, child), sub, child, uid)
+                except FileExistsError as error:
+                    # Inside a new, private folder nothing can be taken.
+                    raise OSError(errno.EBUSY, "folder changed", child) from error
+        finally:
+            os.close(sub)
+    # Anything else a converter might leave (a link) is not carried over.
+
+
+def place(results, folder, uid, top="/"):
+    """Saves everything in `results` into `folder`."""
+    names = sorted(os.listdir(results)) if os.path.isdir(results) else []
+    outcome = {"placed": {}, "failed": []}
+    try:
+        real = resolve(folder, uid, top)
+        dest = open_file(real, top, FOLDER) if real else None
+    except OSError:
+        dest = None
+    if dest is None:
+        outcome["failed"] = [os.path.join(results, name) for name in names]
+        return outcome
+    try:
+        for name in names:
+            source = os.path.join(results, name)
+            for candidate in names_for(name):
+                try:
+                    place_entry(source, dest, candidate, uid)
+                except FileExistsError:
+                    continue
+                except OSError:
+                    outcome["failed"].append(source)
+                    break
+                outcome["placed"][source] = os.path.join(folder, candidate)
+                break
+            else:
+                outcome["failed"].append(source)
+    finally:
+        os.close(dest)
+    return outcome
 
 
 def main():
-    if len(sys.argv) < 3 or not sys.argv[1].startswith("/"):
-        print("usage: check-files.py <staging folder> <path>...", file=sys.stderr)
+    args = [os.fsdecode(arg) for arg in sys.argv[1:]]
+    if len(args) == 3 and args[0] == "--place" and args[1].startswith("/") and args[2].startswith("/"):
+        result = place(args[1], args[2], os.getuid())
+    elif len(args) >= 2 and args[0].startswith("/"):
+        result = check(args[0], args[1:], os.getuid())
+    else:
+        print("usage: check-files.py <staging folder> <path>... | --place <results folder> <folder>", file=sys.stderr)
         return 2
-    result = check(sys.argv[1], [os.fsdecode(arg) for arg in sys.argv[2:]], os.getuid())
     json.dump(result, sys.stdout, ensure_ascii=True)
     sys.stdout.write("\n")
     return 0

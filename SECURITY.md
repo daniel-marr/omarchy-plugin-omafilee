@@ -32,11 +32,18 @@ steps that show the problem.
   and copied from that handle into a private folder
   (`~/.cache/omafilee/staging/`, mode 700). The copy is what the converter
   reads, so a file, folder or link swapped in never reaches it. The
-  converter runs with a umask that keeps every result from being more
-  readable than the file it came from. A file with an access list (ACL)
-  counts as private, and a file not everyone may read is not converted in
-  a folder whose default access list would give the result to others. Results are saved beside the original, so copied files are
-  converted one folder at a time. Any one input refused stops the whole
+  converter writes a copy's results into that private folder too, and
+  `check-files.py` then saves them beside the original: each is created
+  new, which never follows a link or replaces a file, and is readable only
+  by you from before any content is written, whatever the folder's
+  defaults (a taken name gets " (2)"). Nothing is removed there; a result
+  that can't be saved completely is reported.
+  A file converted where it is has its results written by the converter.
+  If the file is not readable by everyone, or has an access list (ACL), the
+  converter runs with a umask that makes its results readable only by you;
+  in a folder whose default access list would override that, the file is
+  converted from a copy instead. Copied files are converted one folder at
+  a time. Any one input refused stops the whole
   conversion.
 - **Text shown in the plugin.** Everything from files, the converter and its
   catalogue is shown as plain text. The only links are the fixed websites of
