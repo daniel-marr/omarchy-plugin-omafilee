@@ -24,8 +24,9 @@ steps that show the problem.
   Filee's command line would treat them as wildcards. Before converting,
   `check-files.py` refuses anything that isn't a regular file. A file is
   converted where it is only when no part of its path is a link and no other
-  user or group can change the folders leading to it (in a sticky folder such
-  as `/tmp`, the file must be yours);
+  user or group can change the folders leading to it or add anything to its
+  own folder (a file directly in a sticky folder such as `/tmp` is therefore
+  converted from a copy);
   otherwise its links are followed only where nobody but you or root could
   have made them (a link in a folder others can write to is refused), and
   it is opened once with no link followed, checked through that open handle,

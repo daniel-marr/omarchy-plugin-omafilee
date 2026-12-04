@@ -69,13 +69,29 @@ class CheckFilesTest(unittest.TestCase):
             self.assertEqual(f.read(), b"the chosen file")
         self.assertEqual(stat.S_IMODE(os.stat(self.staging).st_mode), 0o700)
 
-    def test_own_file_in_sticky_shared_folder_is_used_where_it_is(self):
+    def test_own_file_in_sticky_shared_folder_is_copied(self):
+        # Nobody else can replace it there, but anyone can make entries where
+        # its results would go: converted from a copy, results saved by --place.
         sticky = os.path.join(self.tmp, "sticky")
         os.mkdir(sticky)
         os.chmod(sticky, 0o1777)
         photo = self.write(os.path.join(sticky, "photo.png"))
-        self.assertTrue(self.run_check([photo])["files"][0]["ok"])
-        self.assertFalse(self.run_check([photo])["staged"])
+        result = self.run_check([photo])
+        self.assertTrue(result["files"][0]["ok"])
+        self.assertTrue(result["staged"])
+        self.assertTrue(result["files"][0]["use"].startswith(self.staging + "/"))
+
+    def test_own_folder_inside_a_sticky_folder_is_used_where_it_is(self):
+        # /tmp/mine/photo.png: the sticky folder is only on the way.
+        sticky = os.path.join(self.tmp, "sticky")
+        os.mkdir(sticky)
+        os.chmod(sticky, 0o1777)
+        mine = os.path.join(sticky, "mine")
+        os.mkdir(mine, 0o700)
+        photo = self.write(os.path.join(mine, "photo.png"))
+        result = self.run_check([photo])
+        self.assertEqual(result["files"][0]["use"], photo)
+        self.assertFalse(result["staged"])
 
     def test_link_into_shared_folder_is_copied(self):
         shared = os.path.join(self.tmp, "shared")

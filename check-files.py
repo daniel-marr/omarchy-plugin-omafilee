@@ -9,9 +9,10 @@ Checking, for each path:
 
 - If no other user can change the way to it (no part of the path is a link,
   every folder on it is owned by this user or root and writable by nobody
-  else, and in a sticky folder such as /tmp the entry is this user's), it is
+  else, or is a sticky folder such as /tmp in which the next folder is this
+  user's) and nobody else can add entries to its own folder, it is
   converted where it is, if it is a regular file: nobody else can swap it
-  between this check and the conversion.
+  between this check and the conversion, or get in the way of its results.
 - Otherwise its links are followed here, and only those nobody but this
   user or root could have made (see resolve); a link in a folder others can
   write to is refused, since whoever made it could point it at any file of
@@ -66,8 +67,9 @@ NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def only_trusted_can_change(directory, entry, uid):
-    """Whether only this user or root can replace `entry` inside `directory`."""
+def only_trusted_can_change(directory, entry, uid, sticky=True):
+    """Whether only this user or root can replace `entry` inside `directory`.
+    With sticky=False, whether only they can make entries there at all."""
     st = os.stat(directory)
     if st.st_uid not in (uid, 0):
         return False
@@ -77,7 +79,7 @@ def only_trusted_can_change(directory, entry, uid):
     if not mode & (stat.S_IWOTH | stat.S_IWGRP):
         return True
     # A sticky folder (/tmp): others can add entries but not replace someone else's.
-    if mode & stat.S_ISVTX:
+    if sticky and mode & stat.S_ISVTX:
         try:
             return os.lstat(os.path.join(directory, entry)).st_uid in (uid, 0)
         except OSError:
@@ -89,6 +91,8 @@ def stays_put(path, uid, top="/"):
     """Nobody but this user or root can change what `path` names: no part of
     it is a link (a link's target could lie anywhere, through further links),
     and every folder from / down can only be changed by this user or root.
+    In the file's own folder nobody else may even add entries (so not a
+    sticky folder such as /tmp): the converter writes its results there.
     (`top` is where the walk starts, for the tests.)"""
     if not path.startswith(top.rstrip("/") + "/"):
         return False
@@ -96,8 +100,8 @@ def stays_put(path, uid, top="/"):
     if any(part in (".", "..") for part in parts):
         return False
     directory = top
-    for part in parts:
-        if not only_trusted_can_change(directory, part, uid):
+    for i, part in enumerate(parts):
+        if not only_trusted_can_change(directory, part, uid, sticky=i < len(parts) - 1):
             return False
         directory = os.path.join(directory, part)
         if stat.S_ISLNK(os.lstat(directory).st_mode):
