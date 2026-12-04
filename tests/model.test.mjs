@@ -5,7 +5,7 @@ import { load, plain } from './load.mjs'
 
 const Model = load('FileeModel.js', ['RING_SLICES', 'MORE', 'parseCatalog', 'selectWheel', 'parseTools', 'missingTools',
   'toolName', 'toolNames', 'toolLinks', 'isToolSite', 'escapeHtml', 'availability', 'wheelAvailability', 'previewSlices', 'wheelFormats', 'candidates', 'defaultOrder', 'listOrder', 'enabledIds', 'withOrder', 'parseChoices', 'defaultIds', 'isEnabled', 'withChoice', 'withoutWheel',
-  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'regularFiles', 'commonFormat', 'isLiteralPath',
+  'enabledSlices', 'faceCount', 'faceSlices', 'nextFace', 'faceAfter', 'hitTest', 'urlToPath', 'formatForPath', 'toFiles', 'pickedPaths', 'regularFiles', 'commonFormat', 'isLiteralPath',
   'convertArgs', 'usableArea', 'placementOf', 'isDefaultPlacement', 'parsePlacement', 'pointFor', 'placementLua', 'parseEvent', 'overallProgress', 'parseResult', 'summarize'])
 
 // A small catalogue in the shape engine/catalog writes.
@@ -101,6 +101,16 @@ test('urlToPath takes only local file URLs, and keeps the path exactly', () => {
   assert.equal(Model.urlToPath('file:///home/d/%20report.pdf%20'), '/home/d/ report.pdf ')
   assert.equal(Model.urlToPath('file:///home/d/a%00.png'), '')
   assert.equal(Model.urlToPath('file:///home/%E0%A4%A'), '')
+})
+
+test('pickedPaths keeps file boundaries from the chooser', () => {
+  // A name with a newline arrives encoded, as one URI and one file.
+  assert.deepEqual(plain(Model.pickedPaths('file:///home/d/a%0Ab.png\nfile:///home/d/c.png\n')), ['/home/d/a\nb.png', '/home/d/c.png'])
+  assert.deepEqual(plain(Model.pickedPaths('')), [])
+  // Anything but local file URIs refuses the whole answer.
+  assert.equal(Model.pickedPaths('/home/d/a.png'), null)
+  assert.equal(Model.pickedPaths('file:///home/d/a.png\nb.png'), null)
+  assert.equal(Model.pickedPaths('file://server/home/d/a.png'), null)
 })
 
 test('toFiles keeps names exactly and drops what is not an absolute path', () => {

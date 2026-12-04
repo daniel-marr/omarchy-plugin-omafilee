@@ -39,7 +39,8 @@ OmaFilee now brings its own converter and is set up with one click.
 - **Files are what you chose:** a dropped link to a file on another computer
   is refused rather than read as a local path, file names are kept exactly
   (no trimmed spaces), and a folder named like a file (`photos.png`) is
-  never sent to the converter.
+  never sent to the converter. Files picked in the chooser come back as
+  URIs (`pick-files.py`), so a name containing a newline is still one file.
 - **Cancel stops everything:** the converter runs in its own session and is
   cancelled the way Filee cancels (it stops FFmpeg, LibreOffice and the like,
   and removes half-written output); anything still running after five

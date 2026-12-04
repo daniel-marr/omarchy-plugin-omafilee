@@ -596,6 +596,21 @@ function formatForPath(path, extMap) {
   return ""
 }
 
+// The output of pick-files.py: one file URI per line. Every line must be a
+// local file URI; otherwise the whole answer is refused (null), never guessed
+// at, so a selection can't turn into other files than the ones picked.
+function pickedPaths(text) {
+  var lines = String(text || "").split("\n").filter(function(line) { return line !== "" })
+  var paths = []
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i].indexOf("file://") !== 0) return null
+    var path = urlToPath(lines[i])
+    if (path === "") return null
+    paths.push(path)
+  }
+  return paths
+}
+
 // Absolute, de-duplicated paths as file records. A path is kept exactly as
 // given (a name may start or end with spaces); empty lines, relative paths and
 // paths with NUL in them are dropped.

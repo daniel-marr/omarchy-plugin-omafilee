@@ -7,6 +7,7 @@ which the plugin sets up itself.
 ```
 Omarchy shell (this repository)
   BarWidget.qml      bar button: click toggles the dial, right-click Formats
+  pick-files.py      the desktop's file chooser, answering with file URIs
   Converter.qml      the dial, set-up, conversion, position, Hyprland rules
   FormatsWindow.qml  switches and order for what the ring shows
   FileeModel.js      catalogue, rings, switches, geometry, results (pure)

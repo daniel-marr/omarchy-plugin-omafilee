@@ -140,13 +140,15 @@ middle does.
   it (top-right under the bar at first), always fully on screen, and raise
   above other windows when focus changes. They're registered again after
   a Hyprland config reload. Your Hyprland config files are not edited.
-- **Commands it runs:** the converter (`filee-cli`), `omarchy-file-select`
-  (the file picker), `hyprctl eval` (the rules above), `hyprctl -j clients`
-  and `hyprctl -j monitors` (to note where the dial was when it closes), and
-  for set-up `curl`, `sha256sum`, `tar`, `stat`, `mkdir`, `mv`, `rm` and
-  `find`, all confined to `~/.local/share/omafilee/`. The optional tools'
-  links open in your browser. File names are passed as arguments, never
-  through a shell.
+- **Commands it runs:** the converter (`filee-cli`, in a session of its own
+  through `setsid`), `pick-files.py` with `python3` (the desktop's file
+  chooser, as `omarchy-file-select` uses, answering with file URIs so every
+  file name arrives intact), `find` (checks that each input is a file),
+  `hyprctl eval` (the rules above), `hyprctl -j clients` and `hyprctl -j
+  monitors` (to note where the dial was when it closes), and for set-up
+  `curl`, `sha256sum`, `tar`, `stat`, `mkdir`, `mv`, `rm` and `find`, all
+  confined to `~/.local/share/omafilee/`. The optional tools' links open in
+  your browser. File names are passed as arguments, never through a shell.
 
 ## Update
 
